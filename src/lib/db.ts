@@ -150,13 +150,38 @@ const SCHEMA = [
     hidden INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS idx_questions_room ON questions(room_id, created_at)`,
+  // card trades between visitors: one card for another, or a gift
+  `CREATE TABLE IF NOT EXISTS trades (
+    id TEXT PRIMARY KEY,
+    from_visitor TEXT NOT NULL,
+    from_name TEXT,
+    to_visitor TEXT NOT NULL,
+    give_id INTEGER NOT NULL,
+    want_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_to ON trades(to_visitor, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_from ON trades(from_visitor, status)`,
   `CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_room ON room_versions(room_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_status ON room_versions(status)`,
 ];
 
 /** bump when SCHEMA gains a table, so a long-running dev server re-applies it */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 6;
+/** columns added to tables that already exist; each one is skipped when it's there */
+const COLUMNS = [
+  // walkable world: where each visitor stands and which character they picked
+  "ALTER TABLE presence ADD COLUMN x REAL",
+  "ALTER TABLE presence ADD COLUMN z REAL",
+  "ALTER TABLE presence ADD COLUMN avatar TEXT",
+  "ALTER TABLE presence ADD COLUMN name TEXT",
+  // a card's art travels with it when it's traded; pin is its slot in the holder's tribe (1-5)
+  "ALTER TABLE card_collects ADD COLUMN art TEXT",
+  "ALTER TABLE card_collects ADD COLUMN pin INTEGER",
+];
 type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void>; v?: number } };
 const g = globalThis as G;
 
@@ -177,6 +202,7 @@ export async function getDb(): Promise<Client> {
       v: SCHEMA_VERSION,
       ready: ready.then(async () => {
         for (const stmt of SCHEMA) await client.execute(stmt);
+        for (const stmt of COLUMNS) await client.execute(stmt).catch(() => {});
       }),
     };
   }
@@ -184,10 +210,7 @@ export async function getDb(): Promise<Client> {
     const client = makeClient();
     const ready = (async () => {
       for (const stmt of SCHEMA) await client.execute(stmt);
-      // walkable world: where each visitor stands and which character they picked
-      for (const col of ["x REAL", "z REAL", "avatar TEXT", "name TEXT"]) {
-        await client.execute(`ALTER TABLE presence ADD COLUMN ${col}`).catch(() => {});
-      }
+      for (const stmt of COLUMNS) await client.execute(stmt).catch(() => {});
       const { seedIfEmpty } = await import("./seed");
       await seedIfEmpty(client);
     })();
@@ -223,7 +246,7 @@ export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0
  * Shared moments in the world (a vote, a paper-plane note, a launch, an emote). The presence heartbeat
  * hands each visitor the ones they have not seen, so everyone on the map sees petals, planes and fireworks.
  */
-export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed";
+export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed" | "trade";
 export async function logEvent(kind: WorldEventKind, roomId: string | null, actor: string | null, data: Record<string, unknown> = {}) {
   await run("INSERT INTO events (kind, room_id, actor, data, created_at) VALUES (?, ?, ?, ?, ?)", [kind, roomId, actor, JSON.stringify(data), now()]).catch(() => {});
   // keep a day of history at most

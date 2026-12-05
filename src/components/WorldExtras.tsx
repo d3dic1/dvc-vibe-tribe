@@ -4,7 +4,8 @@ import type { PublicRoom } from "@/lib/rooms";
 import { rng } from "./world/layout";
 import { EMOTES, type Emote } from "./world/fx";
 import { sound } from "./world/audio";
-import { Card, CardReveal, VARIANTS, VARIANT_INFO, cardsOf, loadCards, refreshCards, type CardEntry, type CardStore } from "./TradingCard";
+import { Card, CardReveal, VARIANTS, VARIANT_INFO, cardKey, cardsOf, loadCards, pinCard, refreshCards, visitor, type CardEntry, type CardStore } from "./TradingCard";
+import type { TradeView } from "./TradeUI";
 
 /* ======================================================================
    Passport: every island you walk onto stamps a page
@@ -105,12 +106,34 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
   const [page, setPage] = useState<"stamps" | "cards">("stamps");
   const [cards, setCards] = useState<CardStore>({});
   const [open, setOpen] = useState<{ room: PublicRoom; entry: CardEntry } | null>(null);
+  const [offers, setOffers] = useState<TradeView[]>([]);
+  const loadOffers = () =>
+    fetch(`/api/trades?visitor=${encodeURIComponent(visitor())}`)
+      .then((r) => r.json())
+      .then((j) => setOffers(j.outgoing ?? []))
+      .catch(() => {});
   useEffect(() => {
     sound.play("book", 0.7);
     setCards(loadCards());
-    // fresh serial numbers and any signatures that came in since
+    // fresh serial numbers, signatures, and cards that came or went by trade
     refreshCards().then(setCards);
+    loadOffers();
   }, []);
+  const byRoom = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
+  const tribe = Object.values(cards)
+    .filter((c) => c.facts?.pin && byRoom.has(c.roomId))
+    .sort((a, b) => (a.facts!.pin ?? 0) - (b.facts!.pin ?? 0));
+  async function pin(entry: CardEntry, on: boolean) {
+    const err = await pinCard(entry.facts!.id!, on);
+    const next = await refreshCards();
+    setCards(next);
+    setOpen((o) => (o ? { ...o, entry: next[cardKey(entry.roomId, entry.variant)] ?? o.entry } : o));
+    return err;
+  }
+  async function cancel(id: string) {
+    await fetch("/api/trades", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "cancel", visitor: visitor(), id }) }).catch(() => {});
+    loadOffers();
+  }
   const ncards = rooms.filter((r) => cardsOf(cards, r.id).length).length;
   const total = Object.keys(cards).length;
   const signed = Object.values(cards).filter((c) => c.facts?.signedAt).length;
@@ -135,6 +158,23 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
           <div className="pp-meter" aria-hidden>
             <span style={{ width: `${rooms.length ? (got / rooms.length) * 100 : 0}%` }} />
           </div>
+          <div className="pp-tribe">
+            <b>My tribe</b>
+            <div className="pp-tribe-row">
+              {[0, 1, 2, 3, 4].map((i) => {
+                const c = tribe[i];
+                const r = c && byRoom.get(c.roomId);
+                return c && r ? (
+                  <button key={i} className="pp-card" onClick={() => setOpen({ room: r, entry: c })} aria-label={`Tribe card ${i + 1}: ${r.profile.name}, ${VARIANT_INFO[c.variant].name}`}>
+                    <Card room={r} rooms={rooms} art={c.art || null} variant={c.variant} facts={c.facts} small />
+                  </button>
+                ) : (
+                  <span key={i} className="pp-tribe-empty" aria-hidden />
+                );
+              })}
+            </div>
+            <p className="pp-note">{tribe.length ? "Others see these when they tap you on the map, and can offer a trade for one." : "Open a card and pin it here. Five cards show who you are to everyone you meet."}</p>
+          </div>
           <p className="pp-note">{done ? "Every island stamped. You've seen the whole tribe." : "Walk onto an island to get its stamp. Tap a missing one to go there."}</p>
           {done && <div className="pp-seal">Full tribe</div>}
           <div className="pp-mrz" aria-hidden>
@@ -152,6 +192,20 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
           </div>
           {page === "cards" ? (
             <div className="pp-cards">
+              {offers.length > 0 && (
+                <div className="pp-offers pp-wide">
+                  <b>Your offers</b>
+                  {offers.map((o) => (
+                    <p key={o.id}>
+                      {o.give ? `${byRoom.get(o.give.roomId)?.profile.name ?? "A card"} (${VARIANT_INFO[o.give.variant].name.toLowerCase()})` : "A card"}
+                      {o.want ? ` for their ${byRoom.get(o.want.roomId)?.profile.name ?? "card"} (${VARIANT_INFO[o.want.variant].name.toLowerCase()})` : " as a gift"}, waiting for an answer.{" "}
+                      <button className="linkish" onClick={() => cancel(o.id)}>
+                        Cancel offer
+                      </button>
+                    </p>
+                  ))}
+                </div>
+              )}
               <p className="pp-note pp-wide">
                 {ncards === 0
                   ? "Open an island's profile and press Collect card. Taller islands give rarer cards."
@@ -193,7 +247,7 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
           Close
         </button>
       </div>
-      {open && <CardReveal room={open.room} rooms={rooms} art={open.entry.art || null} variant={open.entry.variant} facts={open.entry.facts} isNew={false} onClose={() => setOpen(null)} />}
+      {open && <CardReveal room={open.room} rooms={rooms} art={open.entry.art || null} variant={open.entry.variant} facts={open.entry.facts} isNew={false} onClose={() => setOpen(null)} onPin={(on) => pin(open.entry, on)} />}
     </div>
   );
 }

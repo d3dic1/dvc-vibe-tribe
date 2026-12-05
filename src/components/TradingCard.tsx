@@ -29,7 +29,22 @@ export const VARIANT_INFO: Record<Variant, { name: string; hint: string }> = {
 export const VARIANTS = Object.keys(VARIANT_INFO) as Variant[];
 
 /** what the server knows about a card */
-export type CardFacts = { serial: number; edition: number; versionId: string | null; votes: number; signedAt: string | null; signedBy: string | null; signNote: string | null };
+export type CardFacts = {
+  /** the card's own id on the server; older saved cards may not have one yet */
+  id?: number;
+  serial: number;
+  edition: number;
+  versionId: string | null;
+  votes: number;
+  signedAt: string | null;
+  signedBy: string | null;
+  signNote: string | null;
+  /** its slot in your tribe, 1-5 */
+  pin?: number | null;
+};
+/** a card as the server sends it */
+export type ServerCard = CardFacts & { id: number; roomId: string; variant: Variant; at: string; art: string | null; pin: number | null };
+export const factsOf = (c: ServerCard): CardFacts => ({ id: c.id, serial: c.serial, edition: c.edition, versionId: c.versionId, votes: c.votes, signedAt: c.signedAt, signedBy: c.signedBy, signNote: c.signNote, pin: c.pin });
 export type CardEntry = { roomId: string; variant: Variant; art: string; at: string; facts?: CardFacts };
 export type CardStore = Record<string, CardEntry>;
 export const cardKey = (roomId: string, v: Variant) => `${roomId}|${v}`;
@@ -77,7 +92,7 @@ export function loadCards(): CardStore {
 /** cards of one island, in variant order */
 export const cardsOf = (store: CardStore, roomId: string) => VARIANTS.flatMap((v) => (store[cardKey(roomId, v)] ? [store[cardKey(roomId, v)]] : []));
 
-function visitor() {
+export function visitor() {
   let id = localStorage.getItem("vt_visitor");
   if (!id) {
     id = crypto.randomUUID();
@@ -87,29 +102,57 @@ function visitor() {
 }
 
 /** record the card on the server, which numbers it; works offline too, just without the facts */
-export async function registerCard(roomId: string, variant: Variant): Promise<CardFacts | undefined> {
+export async function registerCard(roomId: string, variant: Variant, art?: string | null): Promise<CardFacts | undefined> {
   const res = await fetch("/api/cards", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ roomId, variant, visitor: visitor(), name: localStorage.getItem("vt_name") }),
+    // the art goes with it, so the card keeps its picture if it's ever traded
+    body: JSON.stringify({ roomId, variant, visitor: visitor(), name: localStorage.getItem("vt_name"), art: art?.startsWith("data:") ? art : undefined }),
   }).catch(() => null);
   if (!res?.ok) return undefined;
   const j = await res.json().catch(() => null);
-  return j?.card;
+  return j?.card ? factsOf(j.card) : undefined;
 }
 
-/** fresh serials and signatures for the whole collection */
+/**
+ * Brings the collection in line with the server: fresh serials, signatures and tribe pins, cards that
+ * came in by trade (with their own art), and cards traded away gone. Cards saved before the server
+ * kept them are sent up once, so they can be pinned and traded too.
+ */
 export async function refreshCards(): Promise<CardStore> {
   const store = loadCards();
-  const res = await fetch(`/api/cards?visitor=${encodeURIComponent(visitor())}`).catch(() => null);
-  if (!res?.ok) return store;
-  const j = (await res.json().catch(() => null)) as { cards?: (CardFacts & { roomId: string; variant: Variant })[] } | null;
-  for (const c of j?.cards ?? []) {
-    const e = store[cardKey(c.roomId, c.variant)];
-    if (e) e.facts = { serial: c.serial, edition: c.edition, versionId: c.versionId, votes: c.votes, signedAt: c.signedAt, signedBy: c.signedBy, signNote: c.signNote };
+  const get = async () => {
+    const res = await fetch(`/api/cards?visitor=${encodeURIComponent(visitor())}`).catch(() => null);
+    if (!res?.ok) return null;
+    return ((await res.json().catch(() => null)) as { cards?: ServerCard[] } | null)?.cards ?? null;
+  };
+  let cards = await get();
+  if (!cards) return store;
+  const known = new Set(cards.map((c) => cardKey(c.roomId, c.variant)));
+  const unsent = Object.entries(store).filter(([k, e]) => !known.has(k) && !e.facts?.id);
+  if (unsent.length) {
+    for (const [, e] of unsent.slice(0, 20)) await registerCard(e.roomId, e.variant, e.art);
+    cards = (await get()) ?? cards;
   }
-  saveCards(store);
-  return store;
+  const next: CardStore = {};
+  for (const c of cards) {
+    const k = cardKey(c.roomId, c.variant);
+    const mine = store[k];
+    // a card we had before keeps its local art; one that arrived by trade uses the art it travelled with
+    next[k] = { roomId: c.roomId, variant: c.variant, art: mine?.facts?.id === c.id && mine.art ? mine.art : (c.art ?? mine?.art ?? ""), at: mine?.at ?? c.at, facts: factsOf(c) };
+  }
+  // anything left that the server never saw (offline) stays
+  for (const [k, e] of Object.entries(store)) if (!next[k] && !e.facts?.id) next[k] = e;
+  saveCards(next);
+  return next;
+}
+
+/** pin a card to your tribe, or take it off; returns the error to show, if any */
+export async function pinCard(id: number, pin: boolean): Promise<string | null> {
+  const res = await fetch("/api/tribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ visitor: visitor(), id, pin }) }).catch(() => null);
+  if (!res) return "You're offline. Try again in a moment.";
+  if (res.ok) return null;
+  return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "That didn't work. Try again.";
 }
 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
@@ -432,6 +475,7 @@ export function CardReveal({
   onClose,
   variant = "day",
   facts,
+  onPin,
 }: {
   room: PublicRoom;
   rooms: PublicRoom[];
@@ -440,6 +484,8 @@ export function CardReveal({
   onClose: () => void;
   variant?: Variant;
   facts?: CardFacts;
+  /** from the passport: pin the card to your tribe or take it off; resolves to an error to show, or null */
+  onPin?: (pin: boolean) => Promise<string | null>;
 }) {
   const [flipped, setFlipped] = useState(!isNew);
   const [busy, setBusy] = useState(false);
@@ -536,6 +582,22 @@ export function CardReveal({
             <button className="ghost" onClick={onClose}>
               Close
             </button>
+            {onPin && facts?.id != null && (
+              <button
+                className={facts.pin ? "ghost" : "ghost pin-btn"}
+                disabled={busy}
+                aria-pressed={Boolean(facts.pin)}
+                onClick={async () => {
+                  setBusy(true);
+                  const err = await onPin(!facts.pin);
+                  setBusy(false);
+                  setNote(err ?? (facts.pin ? "Taken off your tribe." : "Pinned to your tribe. Anyone who taps you on the map sees it."));
+                  if (!err) sound.play(facts.pin ? "close" : "confirm", 0.5);
+                }}
+              >
+                {facts.pin ? "Unpin from my tribe" : "Pin to my tribe"}
+              </button>
+            )}
             <button className="ghost" onClick={save} disabled={busy}>
               Save image
             </button>

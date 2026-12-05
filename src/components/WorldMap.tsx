@@ -17,6 +17,8 @@ import { AVATARS, DEFAULT_AVATAR, safeAvatar, towerTiles as tiles, towerHeight }
 import { sound } from "./world/audio";
 import { fx, TIME_MODES, type Emote, type TimeMode, type WeatherMode } from "./world/fx";
 import { openStatus, openLabel, type OpenStatus } from "@/lib/hours";
+import { TradeOffer, VisitorTribe, type TradeView } from "./TradeUI";
+import { refreshCards } from "./TradingCard";
 import { Passport, StampFlash, NoteComposer, EmoteTray, PhotoMode, loadVisits, saveVisits, type Visits } from "./WorldExtras";
 import { Landing, type Boarding } from "./Landing";
 import { landing, type LandingStop } from "./world/landing";
@@ -88,6 +90,9 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   const [postcard, setPostcard] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  /** card trading: whose tribe is open, and an offer waiting for an answer */
+  const [tribeOf, setTribeOf] = useState<string | null>(null);
+  const [offer, setOffer] = useState<TradeView | null>(null);
   const [online, setOnline] = useState<number | null>(null);
   const [others, setOthers] = useState<Other[]>([]);
   const [tour, setTour] = useState<{ i: number } | null>(null);
@@ -590,6 +595,25 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   const cursor = useRef<number | null>(null);
   const emoteQueue = useRef<Emote | null>(null);
   const beatRef = useRef<() => void>(() => {});
+  /** offers someone made you: shown one at a time, oldest first */
+  const checkOffers = useCallback(async () => {
+    const j = await fetch(`/api/trades?visitor=${encodeURIComponent(visitorId())}`)
+      .then((r) => r.json())
+      .catch(() => null);
+    const next: TradeView | undefined = j?.incoming?.[0];
+    if (next) {
+      setOffer((o) => o ?? next);
+      sound.play("chime", 0.5);
+    }
+  }, []);
+  const checkOffersRef = useRef(checkOffers);
+  checkOffersRef.current = checkOffers;
+  useEffect(() => {
+    if (preview) return;
+    // an offer that came in while you were away
+    const t = setTimeout(() => checkOffersRef.current(), 4000);
+    return () => clearTimeout(t);
+  }, [preview]);
   useEffect(() => {
     if (preview) return;
     let stop = false;
@@ -630,6 +654,16 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
               setToast(`${who} signed your ${r?.profile.name ?? ""} card. See it in your passport.`);
             }
             sound.play("chime", 0.6);
+          }
+          // card trades: an offer for you, or an answer to yours
+          if (e.kind === "trade" && e.data?.to === me) {
+            const who = typeof e.data?.from === "string" ? e.data.from : "A visitor";
+            if (e.data?.state === "offer") checkOffersRef.current();
+            else if (e.data?.state === "accepted") {
+              refreshCards();
+              sound.play("chime", 0.6);
+              setToast(e.data?.gift ? `${who} took your card. Nice gift.` : `${who} took your trade. Your new card is in your passport.`);
+            } else if (e.data?.state === "declined") setToast(`${who} said no thanks to your trade.`);
           }
           if (e.kind === "agent" && e.roomId) {
             const id: string = e.roomId;
@@ -889,6 +923,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           nearId={near}
           newIds={newIds}
           others={others}
+          onVisitor={preview ? undefined : setTribeOf}
           npcCount={preview ? 2 : Math.max(3, Math.min(6, 6 - others.length))}
           reduce={reduce}
           builds={builds}
@@ -900,7 +935,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           onQuest={(id) => flyTo(id)}
           guideBird={guide.ready && Boolean(guide.state?.started) && !guide.state?.hidden && !guide.finished}
           lantern={lantern}
-          frozen={Boolean(profile || searchOpen || picking || cinema || passport || noteFor || (landingOn && !boarded))}
+          frozen={Boolean(profile || tribeOf || offer || searchOpen || picking || cinema || passport || noteFor || (landingOn && !boarded))}
           agents={agents}
           landingStops={landingStops}
           start={start}
@@ -1380,6 +1415,20 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           onGo={(id) => {
             setPassport(false);
             flyTo(id);
+          }}
+        />
+      )}
+
+      {tribeOf && <VisitorTribe who={tribeOf} rooms={rooms} myName={name} onClose={() => setTribeOf(null)} />}
+      {offer && !tribeOf && (
+        <TradeOffer
+          offer={offer}
+          rooms={rooms}
+          onDone={(accepted, msg) => {
+            setOffer(null);
+            if (accepted && msg) setToast(msg);
+            // the next one waiting, if any
+            setTimeout(() => checkOffersRef.current(), 600);
           }}
         />
       )}

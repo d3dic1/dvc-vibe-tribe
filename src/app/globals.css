@@ -4349,3 +4349,187 @@ h2,
   padding-left: 18px;
   font-size: 0.92rem;
 }
+
+/* ---------- my tribe and card trades ---------- */
+.pp-tribe {
+  display: grid;
+  gap: 6px;
+}
+.pp-tribe > b {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  color: #5b3f7d;
+}
+/* the tribe is held like a hand of cards */
+.pp-tribe-row {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+.pp-tribe-row > * {
+  flex: 0 0 52px;
+  width: 52px;
+  margin-left: -10px;
+}
+.pp-tribe-row > :first-child {
+  margin-left: 0;
+}
+.pp-tribe-row > :nth-child(1) { rotate: -9deg; translate: 0 6px; }
+.pp-tribe-row > :nth-child(2) { rotate: -4deg; translate: 0 1px; }
+.pp-tribe-row > :nth-child(4) { rotate: 4deg; translate: 0 1px; }
+.pp-tribe-row > :nth-child(5) { rotate: 9deg; translate: 0 6px; }
+.pp-tribe-row .pp-card:hover {
+  z-index: 2;
+  transform: translateY(-8px) scale(1.08);
+}
+.pp-tribe-row .tcard.small {
+  padding: 3px;
+  border-radius: 8px;
+}
+.pp-tribe-empty {
+  aspect-ratio: 5 / 7;
+  border: 2px dashed rgba(45, 35, 70, 0.28);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.pp-offers {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fff8e6;
+  font-size: 0.85rem;
+}
+.pp-offers p {
+  margin: 0;
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lagoon-text);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.pin-btn {
+  border-color: #5b3f7d;
+}
+.name-tap {
+  border: 1.5px solid var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+}
+.name-tap:hover,
+.name-tap:focus-visible {
+  background: var(--sodium);
+}
+.trade-sheet {
+  display: grid;
+  gap: 12px;
+  width: min(620px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 20px 22px;
+  border: 2px solid var(--ink);
+  border-radius: 22px;
+  background: #fbf3e4;
+  box-shadow: var(--stick-lg);
+  animation: pop 0.22s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.trade-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.trade-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.trade-head img {
+  width: 56px;
+  height: 56px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: 50% 15%;
+  background: linear-gradient(#dfe6ff, #ffe6dd);
+}
+.trade-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+}
+.trade-head p {
+  margin: 2px 0 0;
+}
+.trade-step {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+.trade-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+}
+.trade-mine {
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+}
+.trade-pick {
+  border-radius: 12px;
+  outline-offset: 3px;
+}
+.trade-pick.on {
+  outline: 3px solid var(--sodium-deep);
+  transform: translateY(-3px);
+}
+.trade-err {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 700;
+}
+.trade-ok {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #e6f6dc;
+  font-weight: 600;
+}
+.trade-swap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+.trade-swap figure {
+  display: grid;
+  gap: 6px;
+  width: 150px;
+  margin: 0;
+  text-align: center;
+  font-weight: 700;
+}
+.trade-arrows {
+  font-size: 2rem;
+  color: #5b3f7d;
+}
+@media (max-width: 560px) {
+  .trade-swap figure {
+    width: 120px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trade-sheet {
+    animation: none;
+  }
+}
+@media (max-width: 720px) {
+  .pp-tribe-row > * {
+    flex-basis: 64px;
+    width: 64px;
+  }
+}

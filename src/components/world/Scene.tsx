@@ -58,6 +58,8 @@ type Props = {
   nearId: string | null;
   newIds: Set<string>;
   others: Other[];
+  /** tap another visitor's name to see their tribe and trade cards */
+  onVisitor?: (id: string) => void;
   npcCount: number;
   reduce: boolean;
   /** islands building themselves in: bump a room's number to build its latest version (an owner's draft, a live approval) */
@@ -1429,7 +1431,7 @@ function World(props: Props & { quality: Quality }) {
         <LampGlow />
         <Fireflies spots={fireflySpots} reduce={reduce} />
         <Moments rooms={rooms} listener={listener} reduce={reduce} />
-        <Others others={props.others} walk={walk} />
+        <Others others={props.others} walk={walk} onVisitor={props.onVisitor} />
         <Villagers count={props.npcCount} walk={walk} rooms={rooms} avoid={props.avatar} reduce={reduce} />
         <ReadySignal onReady={onReadyAll} />
       </Suspense>
@@ -1487,17 +1489,17 @@ function PlayerRing() {
 
 /* ---------- other visitors, from the presence heartbeat ---------- */
 
-function Others({ others, walk }: { others: Other[]; walk: Walkable }) {
+function Others({ others, walk, onVisitor }: { others: Other[]; walk: Walkable; onVisitor?: (id: string) => void }) {
   return (
     <>
       {others.map((o) => (
-        <OtherVisitor key={o.id} o={o} walk={walk} />
+        <OtherVisitor key={o.id} o={o} walk={walk} onVisitor={onVisitor} />
       ))}
     </>
   );
 }
 
-function OtherVisitor({ o, walk }: { o: Other; walk: Walkable }) {
+function OtherVisitor({ o, walk, onVisitor }: { o: Other; walk: Walkable; onVisitor?: (id: string) => void }) {
   const ref = useRef<THREE.Group>(null);
   const anim = useRef<Anim>("idle");
   const pos = useRef(new THREE.Vector3(o.x, walk.heightAt(o.x, o.z) ?? 0, o.z));
@@ -1540,10 +1542,35 @@ function OtherVisitor({ o, walk }: { o: Other; walk: Walkable }) {
     }
   });
   return (
-    <group ref={ref}>
+    <group
+      ref={ref}
+      onClick={
+        onVisitor
+          ? (e) => {
+              e.stopPropagation();
+              onVisitor(o.id);
+            }
+          : undefined
+      }
+      onPointerOver={onVisitor ? () => (document.body.style.cursor = "pointer") : undefined}
+      onPointerOut={onVisitor ? () => (document.body.style.cursor = "") : undefined}
+    >
       <Avatar name={safeAvatar(o.avatar)} animRef={anim} />
-      <Html position={[0, 1.3, 0]} center zIndexRange={[14, 0]} style={{ pointerEvents: "none" }}>
-        <div className="name-tag">{o.name ?? "Visitor"}</div>
+      {/* an easy target to tap, a little bigger than the character */}
+      {onVisitor && (
+        <mesh position={[0, 0.6, 0]}>
+          <capsuleGeometry args={[0.38, 0.7, 4, 8]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+      )}
+      <Html position={[0, 1.3, 0]} center zIndexRange={[14, 0]} style={{ pointerEvents: onVisitor ? "auto" : "none" }}>
+        {onVisitor ? (
+          <button className="name-tag name-tap" onClick={() => onVisitor(o.id)} aria-label={`${o.name ?? "Visitor"}: see their tribe and trade cards`}>
+            {o.name ?? "Visitor"}
+          </button>
+        ) : (
+          <div className="name-tag">{o.name ?? "Visitor"}</div>
+        )}
       </Html>
       {bubble && (
         <Html key={bubble.key} position={[0, 1.68, 0]} center zIndexRange={[14, 0]} style={{ pointerEvents: "none" }}>

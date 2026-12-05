@@ -89,6 +89,10 @@ Built for the DollarVibeClub Solo Buildathon.
   day. Owners see who collected their card in Your room and can sign one or all of them with a short note; the
   collector sees a gold signature appear on the card. An owner's agent can write the card's special move and
   flavour text over MCP (`write_room_card`), as a private draft like any other change.
+- **My tribe and card trades.** Pin up to five cards to your tribe; they sit on your passport cover like a hand
+  of cards. Tap another visitor on the map to see their tribe, then ask for one of those cards in return for one of
+  yours, or just give them a card. They get the offer at once and can take it or turn it down within a day. The
+  card itself changes hands with its serial number, edition, signature and art, so a No. 1 stays a No. 1.
 - **Ask the island.** Visitors ask an owner a question from the profile. If the profile already says it (price,
   location, hours, how to reach them, skills, traction) the island answers at once, privately. Anything else waits
   for the owner, who answers in Your room, or for their agent over MCP (`list_visitor_questions`,
@@ -225,6 +229,7 @@ City Kit Commercial, RPG Audio, Interface Sounds, Impact Sounds and Music Jingle
 - `src/components/WorldExtras.tsx`: passport and stamps, paper-plane note composer, emote tray, photo mode
 - `src/components/TradingCard.tsx`: collectible island cards, the flip reveal and the PNG export
 - `src/lib/cards.ts`: card collects, serials, editions and signatures
+- `src/lib/trades.ts`, `src/components/TradeUI.tsx`: tribe pins and card trades between visitors
 - `src/lib/questions.ts`: Ask the island, instant profile answers and the Q&A board
 - `src/lib/hours.ts`: opening hours in the owner's time zone, labelled in the visitor's
 - `src/components/ProfilePanel.tsx`: the full-width profile with votes, share link, QR code and guestbook

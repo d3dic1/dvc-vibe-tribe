@@ -64,7 +64,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
     let art: string | null = null;
     if (src) art = await cardArt(src).catch(() => null);
     const entry: CardEntry = { roomId: room.id, variant: v, art: art ?? "", at: new Date().toISOString() };
-    entry.facts = await registerCard(room.id, v);
+    entry.facts = await registerCard(room.id, v, art);
     store[key] = entry;
     saveCards(store);
     setOwned(cardsOf(store, room.id));

@@ -13,6 +13,7 @@ export type Variant = (typeof VARIANTS)[number];
 export class CardError extends Error {}
 
 export type CardFacts = {
+  id: number;
   roomId: string;
   variant: Variant;
   serial: number;
@@ -23,9 +24,16 @@ export type CardFacts = {
   signedAt: string | null;
   signedBy: string | null;
   signNote: string | null;
+  /** slot in the holder's tribe, 1-5, or null */
+  pin: number | null;
+  /** the card's own art, which travels with it when it's traded */
+  art: string | null;
 };
 
-type Row = { id: number; room_id: string; version_id: string | null; variant: string; votes: number; created_at: string; signed_at: string | null; sign_note: string | null };
+export type Row = { id: number; room_id: string; version_id: string | null; visitor: string; name: string | null; variant: string; votes: number; created_at: string; signed_at: string | null; sign_note: string | null; pin: number | null; has_art: number };
+
+/** every column but the art itself, which is served on its own */
+export const COLS = "id, room_id, version_id, visitor, name, variant, votes, created_at, signed_at, sign_note, pin, art IS NOT NULL AS has_art";
 
 async function editionOf(roomId: string, versionId: string | null) {
   if (!versionId) return 1;
@@ -38,9 +46,10 @@ async function editionOf(roomId: string, versionId: string | null) {
   return Math.max(1, Number(r?.n ?? 1));
 }
 
-async function facts(row: Row, owner: string | null): Promise<CardFacts> {
+export async function facts(row: Row, owner: string | null): Promise<CardFacts> {
   const s = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM card_collects WHERE room_id = ? AND id <= ?", [row.room_id, row.id]);
   return {
+    id: Number(row.id),
     roomId: row.room_id,
     variant: row.variant as Variant,
     serial: Number(s?.n ?? 1),
@@ -51,10 +60,12 @@ async function facts(row: Row, owner: string | null): Promise<CardFacts> {
     signedAt: row.signed_at,
     signedBy: row.signed_at ? owner : null,
     signNote: row.sign_note,
+    pin: row.pin == null ? null : Number(row.pin),
+    art: Number(row.has_art) ? `/api/cards/art?id=${Number(row.id)}` : null,
   };
 }
 
-async function ownerName(roomId: string) {
+export async function ownerName(roomId: string) {
   const r = await q1<{ display_name: string | null; username: string }>(
     "SELECT u.display_name, u.username FROM rooms r JOIN users u ON u.id = r.owner_id WHERE r.id = ?",
     [roomId],
@@ -71,7 +82,13 @@ async function netVotes(roomId: string) {
   return Number(r?.n ?? 0);
 }
 
-export async function collectCard(input: { roomId: unknown; visitor: unknown; name: unknown; variant: unknown }): Promise<CardFacts> {
+/** a card's art: a small JPEG or PNG data URL, as the client makes it */
+function cleanArt(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 160_000) return null;
+  return /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null;
+}
+
+export async function collectCard(input: { roomId: unknown; visitor: unknown; name: unknown; variant: unknown; art?: unknown }): Promise<CardFacts> {
   const roomId = String(input.roomId ?? "");
   const visitor = String(input.visitor ?? "").slice(0, 64);
   const variant = String(input.variant ?? "day") as Variant;
@@ -80,12 +97,13 @@ export async function collectCard(input: { roomId: unknown; visitor: unknown; na
   const room = await q1<{ id: string; approved_version_id: string | null; gx: number | null }>("SELECT id, approved_version_id, gx FROM rooms WHERE id = ?", [roomId]);
   if (!room || room.gx == null || !room.approved_version_id) throw new CardError("That island is not on the map.");
   const name = typeof input.name === "string" ? input.name.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 24) || null : null;
+  const art = cleanArt(input.art);
   await run(
-    `INSERT INTO card_collects (room_id, version_id, visitor, name, variant, votes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(room_id, visitor, variant) DO NOTHING`,
-    [roomId, room.approved_version_id, visitor, name, variant, await netVotes(roomId), now()],
+    `INSERT INTO card_collects (room_id, version_id, visitor, name, variant, votes, created_at, art) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(room_id, visitor, variant) DO UPDATE SET art = COALESCE(card_collects.art, excluded.art)`,
+    [roomId, room.approved_version_id, visitor, name, variant, await netVotes(roomId), now(), art],
   );
-  const row = await q1<Row>("SELECT * FROM card_collects WHERE room_id = ? AND visitor = ? AND variant = ?", [roomId, visitor, variant]);
+  const row = await q1<Row>(`SELECT ${COLS} FROM card_collects WHERE room_id = ? AND visitor = ? AND variant = ?`, [roomId, visitor, variant]);
   if (!row) throw new CardError("The card was not saved. Try again.");
   return facts(row, await ownerName(roomId));
 }
@@ -93,7 +111,7 @@ export async function collectCard(input: { roomId: unknown; visitor: unknown; na
 /** a visitor's whole collection, with current serials, editions and signatures */
 export async function myCards(visitor: string): Promise<CardFacts[]> {
   if (!visitor) return [];
-  const rows = await q<Row>("SELECT * FROM card_collects WHERE visitor = ? ORDER BY id", [visitor.slice(0, 64)]);
+  const rows = await q<Row>(`SELECT ${COLS} FROM card_collects WHERE visitor = ? ORDER BY id`, [visitor.slice(0, 64)]);
   const names = new Map<string, string | null>();
   const out: CardFacts[] = [];
   for (const r of rows) {
@@ -101,6 +119,13 @@ export async function myCards(visitor: string): Promise<CardFacts[]> {
     out.push(await facts(r, names.get(r.room_id) ?? null));
   }
   return out;
+}
+
+/** a card's art, for the card's own page and for whoever holds it after a trade */
+export async function cardArtOf(id: number) {
+  const r = await q1<{ art: string | null }>("SELECT art FROM card_collects WHERE id = ?", [id]);
+  const m = r?.art?.match(/^data:(image\/(?:jpeg|png));base64,(.+)$/);
+  return m ? { type: m[1], bytes: Buffer.from(m[2], "base64") } : null;
 }
 
 /* ---------- the owner's side: who collected my card, and signing them ---------- */
