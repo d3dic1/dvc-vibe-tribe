@@ -618,6 +618,19 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           if (e.kind === "note" && e.roomId) fx.emit({ type: "plane", roomId: e.roomId, from: typeof e.data?.x === "number" && typeof e.data?.z === "number" ? [e.data.x, e.data.z] : null, mine: false });
           if (e.kind === "emote" && e.actor && typeof e.data?.emote === "string") fx.emit({ type: "emote", actor: e.actor, emote: e.data.emote });
           if ((e.kind === "raise" || e.kind === "rebuild") && e.roomId) liveRoomRef.current(e.roomId, e.kind);
+          // an owner answered your question, or signed your card: it comes back to you
+          if ((e.kind === "answer" || e.kind === "signed") && e.roomId && e.data?.to === me) {
+            const r = roomsRef.current.find((x) => x.id === e.roomId);
+            const who = r?.profile.owner?.split(" ")[0] ?? r?.profile.name ?? "An owner";
+            if (e.kind === "answer") {
+              fx.emit({ type: "petals", roomId: e.roomId });
+              setToast(e.data?.by === "agent" ? `${who}'s AI agent answered your question. Open ${r?.profile.name ?? "their island"} to read it.` : `${who} answered your question. Open ${r?.profile.name ?? "their island"} to read it.`);
+            } else {
+              fx.emit({ type: "petals", roomId: e.roomId });
+              setToast(`${who} signed your ${r?.profile.name ?? ""} card. See it in your passport.`);
+            }
+            sound.play("chime", 0.6);
+          }
           if (e.kind === "agent" && e.roomId) {
             const id: string = e.roomId;
             const who = typeof e.data?.who === "string" ? e.data.who : null;
@@ -1383,6 +1396,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           rooms={rooms}
           trails={trails}
           postcard={postcard}
+          weather={weatherMap[profileRoom.id] ?? null}
           myVote={votes[profileRoom.id] ?? 0}
           onVote={(v) => vote(profileRoom.id, v)}
           onClose={closeProfile}

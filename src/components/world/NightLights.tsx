@@ -44,7 +44,7 @@ function glowMat(color: string) {
   return new THREE.MeshBasicMaterial({ map: glowTexture(), color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
 }
 
-export function NightLights({ props, accent }: { props: Prop[]; accent: string }) {
+export function NightLights({ props, accent, asleep }: { props: Prop[]; accent: string; asleep?: boolean }) {
   const pools = useMemo(() => poolsFor(props), [props]);
   const mats = useMemo(() => {
     shared.warm ??= glowMat(WARM);
@@ -63,6 +63,8 @@ export function NightLights({ props, accent }: { props: Prop[]; accent: string }
     mats.halo.opacity = n * 0.8;
   });
 
+  // the owner is asleep (outside their hours): the room stays dark
+  if (asleep) return null;
   return (
     <group position-y={0.03}>
       {pools.map((p, i) => (

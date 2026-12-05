@@ -5,7 +5,8 @@ import type { PublicRoom } from "@/lib/rooms";
 import { towerTiles } from "./world/layout";
 import { sound } from "./world/audio";
 import { openLabel, openStatus, hoursSummary } from "@/lib/hours";
-import { CardReveal, cardArt, loadCards, saveCards } from "./TradingCard";
+import { CardReveal, VARIANT_INFO, cardArt, cardKey, cardsOf, loadCards, registerCard, saveCards, variantNow, type CardEntry, type Variant } from "./TradingCard";
+import type { IslandWeather } from "@/lib/weather";
 
 type Props = {
   room: PublicRoom;
@@ -17,11 +18,13 @@ type Props = {
   onClose: () => void;
   onVisit: (slug: string) => void;
   preview?: boolean;
+  /** the real weather at the owner's, for snow and storm cards */
+  weather?: IslandWeather | null;
 };
 
-type Tab = "story" | "work" | "updates" | "guestbook";
+type Tab = "story" | "work" | "updates" | "ask" | "guestbook";
 
-export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview }: Props) {
+export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview, weather }: Props) {
   const p = room.profile;
   const [tab, setTab] = useState<Tab>("story");
   const [copied, setCopied] = useState(false);
@@ -39,19 +42,33 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
     const label = openLabel(s);
     setHoursText(s && label ? { label, open: s.open, summary: hoursSummary(p.hours) } : null);
   }, [p.hours]);
-  const [card, setCard] = useState<{ art: string | null; isNew: boolean } | null>(null);
-  const [hasCard, setHasCard] = useState(false);
-  useEffect(() => setHasCard(Boolean(loadCards()[room.id])), [room.id]);
+  const [card, setCard] = useState<{ entry: CardEntry; isNew: boolean } | null>(null);
+  // the card you'd get right now depends on the sky, the owner's weather and launches
+  const [variant, setVariant] = useState<Variant>("day");
+  const [owned, setOwned] = useState<CardEntry[]>([]);
+  useEffect(() => {
+    setVariant(variantNow(room, weather));
+    setOwned(cardsOf(loadCards(), room.id));
+    // the sky keeps moving while the profile is open (dusk falls, the whale surfaces)
+    const t = setInterval(() => setVariant(variantNow(room, weather)), 3000);
+    return () => clearInterval(t);
+  }, [room, weather]);
+  const hasThis = owned.some((c) => c.variant === variant);
   async function collect() {
     const store = loadCards();
-    if (store[room.id]) return setCard({ art: store[room.id].art, isNew: false });
+    const v = variantNow(room, weather);
+    setVariant(v);
+    const key = cardKey(room.id, v);
+    if (store[key]) return setCard({ entry: store[key], isNew: false });
     const src = postcard ?? (room.hasImage ? `/api/rooms/image/${room.versionId}` : null);
     let art: string | null = null;
     if (src) art = await cardArt(src).catch(() => null);
-    store[room.id] = { art: art ?? "", at: new Date().toISOString() };
+    const entry: CardEntry = { roomId: room.id, variant: v, art: art ?? "", at: new Date().toISOString() };
+    entry.facts = await registerCard(room.id, v);
+    store[key] = entry;
     saveCards(store);
-    setHasCard(true);
-    setCard({ art, isNew: true });
+    setOwned(cardsOf(store, room.id));
+    setCard({ entry, isNew: true });
   }
 
   useEffect(() => {
@@ -98,6 +115,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
     ["story", "Story"],
     ["work", "Featured work"],
     ["updates", "Updates"],
+    ["ask", `Ask ${p.owner?.split(" ")[0] ?? "them"}`],
     ["guestbook", "Guestbook"],
   ];
 
@@ -156,7 +174,8 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                 )}
                 {!preview && (
                   <button className="ghost card-btn" onClick={collect}>
-                    {hasCard ? "View card" : "Collect card"}
+                    {hasThis ? "View card" : variant === "day" ? "Collect card" : `Collect the ${VARIANT_INFO[variant].name.toLowerCase()} card`}
+                    {owned.length > 0 && <span className="card-count">{owned.length}/9</span>}
                   </button>
                 )}
                 <div className="vote" role="group" aria-label="Vote">
@@ -296,6 +315,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
               ) : (
                 <p className="empty">No launches yet. When {p.name} posts one, a light rises over the room for 48 hours.</p>
               ))}
+            {tab === "ask" && <AskIsland room={room} disabled={preview} />}
             {tab === "guestbook" && <Guestbook roomId={room.id} disabled={preview} />}
           </div>
 
@@ -318,7 +338,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
           <p className="portfolio-url">{link.replace(/^https?:\/\//, "")}</p>
         </div>
       </article>
-      {card && <CardReveal room={room} rooms={rooms} art={card.art} isNew={card.isNew} onClose={() => setCard(null)} />}
+      {card && <CardReveal room={room} rooms={rooms} art={card.entry.art || null} variant={card.entry.variant} facts={card.entry.facts} isNew={card.isNew} onClose={() => setCard(null)} />}
     </div>
   );
 }
@@ -366,5 +386,112 @@ function Guestbook({ roomId, disabled }: { roomId: string; disabled?: boolean })
         </ul>
       )}
     </div>
+  );
+}
+
+/* ---------- ask the island ---------- */
+
+type Q = { id: string; name: string | null; text: string; answer: string | null; answeredBy: "profile" | "owner" | "agent" | null; at: string };
+
+function AskIsland({ room, disabled }: { room: PublicRoom; disabled?: boolean }) {
+  const p = room.profile;
+  const first = p.owner?.split(" ")[0] ?? p.name;
+  const [data, setData] = useState<{ board: Q[]; mine: Q[] } | null>(null);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const visitor = () => localStorage.getItem("vt_visitor") ?? "";
+  const load = async () => {
+    const r = await fetch(`/api/questions?room=${encodeURIComponent(room.id)}&visitor=${encodeURIComponent(visitor())}`).catch(() => null);
+    if (r?.ok) setData(await r.json());
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.id]);
+  async function ask(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    let v = visitor();
+    if (!v) {
+      v = crypto.randomUUID();
+      localStorage.setItem("vt_visitor", v);
+    }
+    const r = await fetch("/api/questions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ roomId: room.id, visitor: v, name: localStorage.getItem("vt_name"), text }),
+    }).catch(() => null);
+    setBusy(false);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r?.ok) {
+      sound.play("error", 0.5);
+      return setErr(j.error ?? "Your question was not sent. Try again.");
+    }
+    setText("");
+    sound.play(j.question?.answer ? "chime" : "toss", 0.5);
+    load();
+  }
+  const by = (q: Q) => (q.answeredBy === "agent" ? `${first}'s AI agent` : q.answeredBy === "profile" ? `${p.name}'s profile` : first);
+  const mine = data?.mine ?? [];
+  const board = (data?.board ?? []).filter((q) => !mine.some((m) => m.id === q.id));
+  return (
+    <div className="ask">
+      <form onSubmit={ask} className="ask-form">
+        <label htmlFor="ask-q">
+          Ask {first} anything. If the profile already says it, you get the answer at once. Otherwise {first} or their AI agent answers, and you hear about it the moment they do.
+        </label>
+        <div className="ask-row">
+          <input id="ask-q" value={text} onChange={(e) => setText(e.target.value)} maxLength={280} placeholder={p.price ? "e.g. How much does it cost?" : "e.g. Do you work with startups?"} disabled={disabled} />
+          <button className="lit" disabled={disabled || busy || text.trim().length < 4}>
+            Ask
+          </button>
+        </div>
+        {err && <p className="form-err" role="alert">{err}</p>}
+      </form>
+      {mine.length > 0 && (
+        <section>
+          <h3>Your questions</h3>
+          <ul className="qa">
+            {mine.map((q) => (
+              <QItem key={q.id} q={q} by={by(q)} mine />
+            ))}
+          </ul>
+        </section>
+      )}
+      <section>
+        <h3>Answered on this island</h3>
+        {board.length ? (
+          <ul className="qa">
+            {board.map((q) => (
+              <QItem key={q.id} q={q} by={by(q)} />
+            ))}
+          </ul>
+        ) : (
+          <p className="empty">No public answers yet. Be the first to ask.</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function QItem({ q, by, mine }: { q: Q; by: string; mine?: boolean }) {
+  return (
+    <li className={`qa-item${q.answer ? "" : " is-waiting"}`}>
+      <p className="qa-q">
+        <b>{mine ? "You" : (q.name ?? "A visitor")}</b> {q.text}
+      </p>
+      {q.answer ? (
+        <p className={`qa-a by-${q.answeredBy}`}>
+          <span className="qa-by">{by}</span> {q.answer}
+        </p>
+      ) : (
+        <p className="qa-a waiting">Waiting for an answer</p>
+      )}
+    </li>
   );
 }

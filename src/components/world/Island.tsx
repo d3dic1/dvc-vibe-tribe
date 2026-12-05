@@ -521,6 +521,50 @@ function boardTexture(open: boolean) {
 
 export const BOARD = { u: 3.72, v: 1.5 };
 
+/* ---------- the owner is asleep: their lights are off and z's drift up from the room ---------- */
+
+let zTex: THREE.CanvasTexture | null = null;
+function zTexture() {
+  if (zTex) return zTex;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d")!;
+  g.font = "bold 52px 'Shantell Sans', system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineWidth = 8;
+  g.strokeStyle = "#2D2346";
+  g.strokeText("z", 32, 34);
+  g.fillStyle = "#E9E4FF";
+  g.fillText("z", 32, 34);
+  zTex = new THREE.CanvasTexture(c);
+  return zTex;
+}
+const zMat = () => new THREE.SpriteMaterial({ map: zTexture(), transparent: true, depthWrite: false });
+
+function Sleeping() {
+  const zs = useRef<(THREE.Sprite | null)[]>([]);
+  const mats = useMemo(() => [zMat(), zMat(), zMat()], []);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    zs.current.forEach((z, i) => {
+      if (!z) return;
+      // each z rises and sways, growing as it goes, then fades and starts again
+      const u = (t * 0.28 + i / 3) % 1;
+      z.position.set(0.5 + Math.sin(u * 5 + i) * 0.22 + u * 0.35, 1.1 + u * 1.6, -0.5 - u * 0.3);
+      z.scale.setScalar(0.22 + u * 0.32);
+      mats[i].opacity = Math.min(1, u * 5) * (1 - u) * 1.4;
+    });
+  });
+  return (
+    <group>
+      {mats.map((m, i) => (
+        <sprite key={i} ref={(el) => void (zs.current[i] = el)} material={m} renderOrder={5} />
+      ))}
+    </group>
+  );
+}
+
 function OpenBoard({ open }: { open: boolean }) {
   const glow = useRef<THREE.MeshStandardMaterial>(null);
   useFrame(({ clock }) => {
@@ -689,7 +733,8 @@ export const RoomIsland = memo(function RoomIsland({ room, hovered, focused, isN
             <Mainframe room={room} onOpen={() => onMainframe(room.id)} hot={near || hovered} />
           </Drop>
         )}
-        <NightLights props={imageUrl ? [] : props} accent={accent} />
+        <NightLights props={imageUrl ? [] : props} accent={accent} asleep={open === false} />
+        {open === false && <Sleeping />}
         {fall && <Waterfall side={fall.side} offset={fall.offset} seed={fall.seed} length={top + 11} />}
         <Mailbox room={room} accent={accent} />
         {open !== undefined && <OpenBoard open={open} />}

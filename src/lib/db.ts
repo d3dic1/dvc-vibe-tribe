@@ -121,13 +121,42 @@ const SCHEMA = [
     visitor TEXT,
     created_at TEXT NOT NULL
   )`,
+  // trading cards: one row per visitor, island and variant; the row's rank is the card's serial number
+  `CREATE TABLE IF NOT EXISTS card_collects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id TEXT NOT NULL,
+    version_id TEXT,
+    visitor TEXT NOT NULL,
+    name TEXT,
+    variant TEXT NOT NULL,
+    votes INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    signed_at TEXT,
+    sign_note TEXT,
+    UNIQUE (room_id, visitor, variant)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_cards_room ON card_collects(room_id, id)`,
+  // ask the island: visitors' questions, answered from the profile, by the owner, or by their agent
+  `CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    visitor TEXT NOT NULL,
+    name TEXT,
+    text TEXT NOT NULL,
+    answer TEXT,
+    answered_by TEXT,
+    created_at TEXT NOT NULL,
+    answered_at TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_questions_room ON questions(room_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_room ON room_versions(room_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_status ON room_versions(status)`,
 ];
 
 /** bump when SCHEMA gains a table, so a long-running dev server re-applies it */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void>; v?: number } };
 const g = globalThis as G;
 
@@ -194,7 +223,7 @@ export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0
  * Shared moments in the world (a vote, a paper-plane note, a launch, an emote). The presence heartbeat
  * hands each visitor the ones they have not seen, so everyone on the map sees petals, planes and fireworks.
  */
-export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent";
+export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed";
 export async function logEvent(kind: WorldEventKind, roomId: string | null, actor: string | null, data: Record<string, unknown> = {}) {
   await run("INSERT INTO events (kind, room_id, actor, data, created_at) VALUES (?, ?, ?, ?, ?)", [kind, roomId, actor, JSON.stringify(data), now()]).catch(() => {});
   // keep a day of history at most

@@ -149,6 +149,18 @@ export const ProfileSchema = z.object({
     })
     .optional()
     .describe("When the owner is around to reply. Each island shows Open now, or when it is back, in the visitor's own time zone."),
+  card: z
+    .object({
+      move: z
+        .object({
+          name: z.string().min(2).max(24).describe("A playful 'special move' named after what the owner is best at, e.g. 'Ship Friday'"),
+          text: z.string().min(4).max(90).describe("What the move does, in one short line, true to the owner's work"),
+        })
+        .optional(),
+      flavour: z.string().max(120).optional().describe("One line of flavour text in italics, like a quote on a trading card. Keep it true; no invented facts."),
+    })
+    .optional()
+    .describe("The island's collectible trading card. Visitors collect it; write it with the owner, in their voice."),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
 

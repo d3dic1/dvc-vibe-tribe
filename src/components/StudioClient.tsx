@@ -379,7 +379,166 @@ export default function StudioClient({ user: u0, initial }: Props) {
           </div>
         </section>
       )}
+      {onMap && <Questions />}
+      {onMap && <Collectors />}
     </>
+  );
+}
+
+/* ---------- visitors' questions: answer them here, or let your agent answer over MCP ---------- */
+
+type SQ = { id: string; name: string | null; text: string; answer: string | null; answeredBy: "profile" | "owner" | "agent" | null; at: string; hidden: boolean };
+
+function Questions() {
+  const [list, setList] = useState<SQ[] | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/studio/questions")
+      .then((r) => r.json())
+      .then((j) => setList(j.questions ?? []))
+      .catch(() => setList([]));
+  }, []);
+  async function post(id: string, body: Record<string, unknown>) {
+    setBusy(id);
+    setErr(null);
+    const r = await fetch("/api/studio/questions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, ...body }) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(null);
+    if (!r.ok) return setErr(j.error ?? "That did not save. Try again.");
+    setList(j.questions);
+    setDraft((d) => ({ ...d, [id]: "" }));
+  }
+  const waiting = (list ?? []).filter((q) => !q.answer && !q.hidden);
+  const answered = (list ?? []).filter((q) => q.answer && !q.hidden).slice(0, 8);
+  return (
+    <section className="step done">
+      <span className="step-mark">?</span>
+      <div>
+        <h2>Visitors&apos; questions</h2>
+        <p>
+          Visitors can ask your island anything. When your profile already says it, they get that answer at once, privately. Everything else waits here. Answers you give go on your island&apos;s public
+          Q&amp;A board. Your AI agent can answer too, with the <code>list_visitor_questions</code> and <code>answer_visitor_question</code> MCP tools.
+        </p>
+        {err && <p className="form-err" role="alert">{err}</p>}
+        {list === null ? (
+          <p className="muted">Loading questions</p>
+        ) : waiting.length === 0 ? (
+          <p className="muted">Nothing waiting for an answer.</p>
+        ) : (
+          <ul className="sq-list">
+            {waiting.map((q) => (
+              <li key={q.id}>
+                <p>
+                  <b>{q.name ?? "A visitor"}</b> asked {ago(q.at)}: “{q.text}”
+                </p>
+                <form
+                  className="review-actions"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    post(q.id, { answer: draft[q.id] ?? "" });
+                  }}
+                >
+                  <input value={draft[q.id] ?? ""} onChange={(e) => setDraft((d) => ({ ...d, [q.id]: e.target.value }))} placeholder="Your answer" maxLength={400} required />
+                  <button className="lit" disabled={busy === q.id}>
+                    Answer
+                  </button>
+                  <button type="button" className="ghost small" onClick={() => post(q.id, { hide: true })} disabled={busy === q.id}>
+                    Hide
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        )}
+        {answered.length > 0 && (
+          <details className="sq-done">
+            <summary>Answered ({answered.length})</summary>
+            <ul>
+              {answered.map((q) => (
+                <li key={q.id}>
+                  “{q.text}” <span className="muted">answered {q.answeredBy === "profile" ? "from your profile, privately" : q.answeredBy === "agent" ? "by your agent" : "by you"}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/* ---------- the people who collected your card, and signing them ---------- */
+
+type Col = { id: number; name: string | null; variant: string; created_at: string; signed_at: string | null };
+
+function Collectors() {
+  const [data, setData] = useState<{ total: number; cards: Col[] } | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/studio/cards")
+      .then((r) => r.json())
+      .then(setData)
+      .catch(() => setData({ total: 0, cards: [] }));
+  }, []);
+  async function sign(body: Record<string, unknown>) {
+    setBusy(true);
+    setMsg(null);
+    const r = await fetch("/api/studio/cards", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, note }) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) return setMsg(j.error ?? "That did not save. Try again.");
+    setData({ total: j.total, cards: j.cards });
+    setMsg(j.signed ? `Signed ${j.signed} ${j.signed === 1 ? "card" : "cards"}. Collectors on the map see it arrive.` : "Nothing new to sign.");
+  }
+  const unsigned = (data?.cards ?? []).filter((c) => !c.signed_at);
+  return (
+    <section className="step done">
+      <span className="step-mark">✎</span>
+      <div>
+        <h2>Sign your trading cards</h2>
+        <p>
+          Visitors collect your island as a trading card, numbered in the order they collected it. Sign them and your name appears on each card in gold, with a short note if you like.
+          {data ? ` ${data.total} ${data.total === 1 ? "card" : "cards"} collected so far.` : ""}
+        </p>
+        {msg && <p className="muted" role="status">{msg}</p>}
+        {data && data.cards.length > 0 ? (
+          <>
+            <ul className="sq-list compact">
+              {data.cards.slice(0, 12).map((c) => (
+                <li key={c.id}>
+                  <b>{c.name ?? "A visitor"}</b> collected the {c.variant === "day" ? "daylight" : c.variant} card, {ago(c.created_at)}
+                  {c.signed_at ? <span className="muted">, signed</span> : (
+                    <button className="link-btn" onClick={() => sign({ ids: [c.id] })} disabled={busy}>
+                      Sign
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {unsigned.length > 0 && (
+              <form
+                className="review-actions"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sign({ all: true });
+                }}
+              >
+                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="A short note, optional (e.g. Thanks for visiting!)" maxLength={40} />
+                <button className="lit" disabled={busy}>
+                  Sign all {unsigned.length}
+                </button>
+              </form>
+            )}
+          </>
+        ) : (
+          data && <p className="muted">No cards collected yet. They show up here as visitors collect them.</p>
+        )}
+      </div>
+    </section>
   );
 }
 

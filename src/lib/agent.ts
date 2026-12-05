@@ -14,6 +14,9 @@ const DOING: Record<string, string> = {
   upload_room_png: "painting the room",
   submit_for_review: "sending it for review",
   post_launch_update: "posting a launch",
+  write_room_card: "designing the trading card",
+  list_visitor_questions: "reading visitors' questions",
+  answer_visitor_question: "answering a visitor",
 };
 
 /**
@@ -135,6 +138,19 @@ export async function uploadPng(user: User, source: "mcp" | "api" | "png", bytes
     if (e instanceof DraftError) throw new AgentError(e.message);
     throw e;
   }
+}
+
+/** writes the island's trading card into a new private draft, keeping everything else as it was */
+export async function writeCard(user: User, card: unknown, base: string) {
+  const prev = await q1<{ profile: string }>(
+    "SELECT v.profile FROM room_versions v JOIN rooms r ON r.id = v.room_id WHERE r.owner_id = ? ORDER BY v.created_at DESC LIMIT 1",
+    [user.id],
+  );
+  if (!prev) throw new AgentError("Build the room first with save_room_draft, then write its card.");
+  const r = ProfileSchema.safeParse({ ...JSON.parse(prev.profile), card });
+  if (!r.success) throw new AgentError(`The card has problems. ${issues(r.error)}`);
+  const d = await saveDraft(user, "mcp", { profile: r.data }, base);
+  return { ...d, next: "The card is part of this private draft. Show the owner the preview, then submit it for review: visitors collect the new card once it is approved." };
 }
 
 export async function submit(user: User, versionId: string) {

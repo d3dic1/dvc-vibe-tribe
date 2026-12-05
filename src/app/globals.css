@@ -4107,3 +4107,245 @@ h2,
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---------- card variants: the moment a card was collected ---------- */
+.tcard-art {
+  position: relative;
+}
+.tcard-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.tcard.v-night .tcard-art::after {
+  background:
+    radial-gradient(1.2px 1.2px at 18% 22%, #fff 99%, transparent),
+    radial-gradient(1.5px 1.5px at 72% 14%, #fff 99%, transparent),
+    radial-gradient(1px 1px at 44% 8%, #fff 99%, transparent),
+    radial-gradient(1.3px 1.3px at 88% 34%, #fff 99%, transparent),
+    linear-gradient(180deg, rgba(40, 30, 110, 0.45), rgba(40, 30, 110, 0.1) 60%);
+}
+.tcard.v-golden .tcard-art::after {
+  background: linear-gradient(160deg, rgba(255, 170, 80, 0.5), rgba(255, 120, 140, 0.15) 55%, transparent);
+  mix-blend-mode: soft-light;
+}
+.tcard.v-rain .tcard-art::after {
+  background:
+    repeating-linear-gradient(105deg, transparent 0 9px, rgba(190, 215, 255, 0.55) 9px 10px),
+    linear-gradient(rgba(90, 110, 160, 0.3), rgba(90, 110, 160, 0.1));
+}
+.tcard.v-snow .tcard-art::after {
+  background:
+    radial-gradient(2px 2px at 12% 20%, #fff 99%, transparent),
+    radial-gradient(2.5px 2.5px at 35% 60%, #fff 99%, transparent),
+    radial-gradient(2px 2px at 58% 30%, #fff 99%, transparent),
+    radial-gradient(3px 3px at 80% 70%, #fff 99%, transparent),
+    radial-gradient(2px 2px at 90% 15%, #fff 99%, transparent),
+    radial-gradient(2.5px 2.5px at 25% 85%, #fff 99%, transparent),
+    linear-gradient(rgba(220, 235, 255, 0.35), rgba(255, 255, 255, 0.1));
+}
+.tcard.v-storm .tcard-art::after {
+  background:
+    linear-gradient(115deg, transparent 47%, rgba(255, 244, 168, 0.95) 48%, transparent 50%) 70% 0 / 40% 70% no-repeat,
+    linear-gradient(rgba(40, 35, 70, 0.5), rgba(40, 35, 70, 0.2));
+}
+.tcard.v-launch {
+  background: linear-gradient(135deg, #ffd56b, #ffb547 40%, #fff0b8 60%, #e08e2b);
+}
+.tcard.v-launch .tcard-art::after {
+  background: radial-gradient(circle at 50% 0, rgba(255, 220, 120, 0.55), transparent 60%);
+}
+.tcard.v-rainbow .tcard-art::after {
+  background: radial-gradient(circle at 50% 120%, transparent 52%, rgba(255, 90, 90, 0.35) 53%, rgba(255, 200, 80, 0.35) 57%, rgba(120, 220, 120, 0.35) 61%, rgba(90, 160, 255, 0.35) 65%, rgba(170, 110, 240, 0.35) 69%, transparent 70%);
+}
+.tcard.v-whale .tcard-art::after {
+  background: linear-gradient(180deg, rgba(80, 150, 220, 0.4), transparent 50%);
+}
+.tcard-variant,
+.tcard-retired {
+  position: absolute;
+  z-index: 1;
+  top: 2.6cqw;
+  left: 2.6cqw;
+  padding: 0.4cqw 2.4cqw;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fffbf3;
+  font-size: 3.2cqw;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.tcard-retired {
+  left: auto;
+  right: 2.6cqw;
+  background: #fffbf3;
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+}
+/* the owner's signature, in gold ink across the corner of the art */
+.tcard-sign {
+  position: absolute;
+  z-index: 1;
+  right: 4cqw;
+  bottom: 3cqw;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-style: italic;
+  font-size: 6cqw;
+  line-height: 1;
+  color: #ffd56b;
+  transform: rotate(-7deg);
+  text-shadow:
+    0 0 1px #6b4a00,
+    1px 1px 0 #6b4a00,
+    -1px 1px 0 #6b4a00;
+}
+.tcard-sign i {
+  font-size: 3.6cqw;
+  font-weight: 500;
+  margin-bottom: 0.8cqw;
+}
+.tcard-move {
+  margin: 0;
+  font-size: 3.6cqw;
+  line-height: 1.3;
+  color: var(--chalk-2);
+}
+.tcard-move b {
+  color: var(--ink);
+  margin-right: 0.4em;
+}
+.tcard-flavour {
+  margin: 0;
+  font-size: 3.4cqw;
+  font-style: italic;
+  color: var(--chalk-3);
+}
+.tcard-born {
+  margin: -1cqw 0 0;
+  font-size: 3cqw;
+  color: var(--chalk-3);
+  text-align: right;
+}
+.tcard:has(.tcard-move) .tcard-text {
+  -webkit-line-clamp: 2;
+}
+.card-count {
+  margin-left: 0.4em;
+  padding: 0 0.5em;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.75rem;
+}
+.pp-cards .pp-wide {
+  grid-column: 1 / -1;
+}
+
+/* ---------- ask the island ---------- */
+.ask {
+  display: grid;
+  gap: 18px;
+}
+.ask h3 {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  margin: 0 0 8px;
+}
+.ask-form label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--chalk-2);
+  font-size: 0.95rem;
+}
+.ask-row {
+  display: flex;
+  gap: 8px;
+}
+.ask-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 2px solid var(--chalk-line);
+  border-radius: 12px;
+  background: #fff;
+}
+.ask-row input:focus {
+  border-color: var(--ink);
+  outline: none;
+}
+.qa {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.qa-item {
+  padding: 10px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: var(--stick);
+}
+.qa-item.is-waiting {
+  border-style: dashed;
+  box-shadow: none;
+}
+.qa-q {
+  margin: 0 0 6px;
+}
+.qa-q b {
+  margin-right: 0.35em;
+}
+.qa-a {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--sodium);
+  color: var(--chalk-2);
+}
+.qa-a.by-agent {
+  border-left-color: #2fc4a6;
+}
+.qa-a.by-profile {
+  border-left-color: var(--sky);
+}
+.qa-a.waiting {
+  border-left-color: var(--chalk-line);
+  font-style: italic;
+  color: var(--chalk-3);
+}
+.qa-by {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* ---------- studio: questions and collectors ---------- */
+.sq-list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.sq-list li p {
+  margin: 0 0 6px;
+}
+.sq-list.compact {
+  gap: 4px;
+  font-size: 0.92rem;
+}
+.sq-list .link-btn {
+  margin-left: 8px;
+}
+.sq-done ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 0.92rem;
+}

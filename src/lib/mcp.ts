@@ -1,7 +1,18 @@
 import "server-only";
 import { z } from "zod";
 import { userFromKey } from "./auth";
-import { AgentError, agentAtWork, baseUrl, connect, launchUpdate, myRoom, saveDraft, submit, template, uploadPng } from "./agent";
+import { AgentError, agentAtWork, baseUrl, connect, launchUpdate, myRoom, saveDraft, submit, template, uploadPng, writeCard } from "./agent";
+import { answerQuestion, listQuestions, QuestionError } from "./questions";
+
+/** question errors are the agent's to fix, so they reach it as plain messages */
+async function asAgent<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof QuestionError) throw new AgentError(e.message);
+    throw e;
+  }
+}
 import { ProfileSchema, RoomSpecSchema } from "./spec";
 
 /**
@@ -59,6 +70,41 @@ const TOOLS = [
       type: "object",
       properties: { version_id: { type: "string", description: "The draft's version id from save_room_draft or get_my_room" } },
       required: ["version_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "write_room_card",
+    description:
+      "Writes the island's collectible trading card into a new PRIVATE draft (everything else stays as it is). Visitors collect the card from the island's profile. Ask the owner first, and keep it true to their work: a playful special move named after what they are best at, and one line of flavour text in their voice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        move_name: { type: "string", maxLength: 24, description: "The special move's name, e.g. 'Ship Friday'" },
+        move_text: { type: "string", maxLength: 90, description: "What it does, in one line" },
+        flavour: { type: "string", maxLength: 120, description: "One line of flavour text, like a quote" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_visitor_questions",
+    description:
+      "Lists questions visitors asked the owner's island that are still waiting for an answer. Answer the ones the owner's profile, story and work already cover; leave anything personal, about money owed, or that you are unsure of for the owner.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "answer_visitor_question",
+    description:
+      "Answers a visitor's question on the owner's behalf. The answer appears on the island's public Q&A board marked as answered by the owner's agent, and the visitor is told. Only answer from facts the owner gave you; never invent prices, dates or promises.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question_id: { type: "string" },
+        answer: { type: "string", minLength: 2, maxLength: 400 },
+      },
+      required: ["question_id", "answer"],
       additionalProperties: false,
     },
   },
@@ -136,7 +182,7 @@ async function dispatch(msg: Rpc, user: NonNullable<Awaited<ReturnType<typeof us
         protocolVersion: SUPPORTED.includes(requested) ? requested : SUPPORTED[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "vibe-tribe", title: "Vibe Tribe", version: "1.0.0" },
-        instructions: `You are connected to Vibe Tribe as @${user.username}. Help them build their room: call get_room_template, interview them for their profile, then save_room_draft (or upload_room_png). Drafts are private. Share the preview link, and only call submit_for_review when the owner says the room is ready.`,
+        instructions: `You are connected to Vibe Tribe as @${user.username}. Help them build their room: call get_room_template, interview them for their profile, then save_room_draft (or upload_room_png). Drafts are private. Share the preview link, and only call submit_for_review when the owner says the room is ready. Once the room is on the map you can also write its collectible card with write_room_card, and answer visitors' questions with list_visitor_questions and answer_visitor_question, only from facts the owner gave you.`,
       };
     }
     case "notifications/initialized":
@@ -187,6 +233,14 @@ async function callTool(name: string, args: Record<string, unknown>, user: NonNu
       return submit(user, String(args.version_id ?? ""));
     case "post_launch_update":
       return launchUpdate(user, String(args.text ?? ""), args.url ? String(args.url) : null);
+    case "write_room_card": {
+      const move = args.move_name || args.move_text ? { name: String(args.move_name ?? ""), text: String(args.move_text ?? "") } : undefined;
+      return writeCard(user, { move, flavour: args.flavour ? String(args.flavour) : undefined }, base);
+    }
+    case "list_visitor_questions":
+      return { questions: await asAgent(listQuestions(user.id, "open")) };
+    case "answer_visitor_question":
+      return asAgent(answerQuestion(user.id, String(args.question_id ?? ""), String(args.answer ?? ""), "agent"));
     default:
       throw new RpcError(-32602, `Unknown tool: ${name}`);
   }

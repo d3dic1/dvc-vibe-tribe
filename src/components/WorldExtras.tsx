@@ -4,7 +4,7 @@ import type { PublicRoom } from "@/lib/rooms";
 import { rng } from "./world/layout";
 import { EMOTES, type Emote } from "./world/fx";
 import { sound } from "./world/audio";
-import { Card, CardReveal, loadCards, type CardStore } from "./TradingCard";
+import { Card, CardReveal, VARIANTS, VARIANT_INFO, cardsOf, loadCards, refreshCards, type CardEntry, type CardStore } from "./TradingCard";
 
 /* ======================================================================
    Passport: every island you walk onto stamps a page
@@ -104,12 +104,16 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
   const done = got === rooms.length && rooms.length > 0;
   const [page, setPage] = useState<"stamps" | "cards">("stamps");
   const [cards, setCards] = useState<CardStore>({});
-  const [open, setOpen] = useState<PublicRoom | null>(null);
+  const [open, setOpen] = useState<{ room: PublicRoom; entry: CardEntry } | null>(null);
   useEffect(() => {
     sound.play("book", 0.7);
     setCards(loadCards());
+    // fresh serial numbers and any signatures that came in since
+    refreshCards().then(setCards);
   }, []);
-  const ncards = rooms.filter((r) => cards[r.id]).length;
+  const ncards = rooms.filter((r) => cardsOf(cards, r.id).length).length;
+  const total = Object.keys(cards).length;
+  const signed = Object.values(cards).filter((c) => c.facts?.signedAt).length;
   return (
     <div className="passport-wrap" role="dialog" aria-modal="true" aria-label="Your passport" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="passport">
@@ -143,17 +147,23 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
               Stamps {got}/{rooms.length}
             </button>
             <button role="tab" aria-selected={page === "cards"} className={page === "cards" ? "on" : ""} onClick={() => { setPage("cards"); sound.play("flip", 0.5); }}>
-              Cards {ncards}/{rooms.length}
+              Cards {total}
             </button>
           </div>
           {page === "cards" ? (
             <div className="pp-cards">
-              {ncards === 0 && <p className="pp-note">Open an island's profile and press Collect card. Taller islands give rarer cards.</p>}
-              {[...rooms].sort((a, b) => (cards[a.id] ? 0 : 1) - (cards[b.id] ? 0 : 1)).map((r) =>
-                cards[r.id] ? (
-                  <button key={r.id} className="pp-card" onClick={() => setOpen(r)} aria-label={`${r.profile.name} card`}>
-                    <Card room={r} rooms={rooms} art={cards[r.id].art || null} small />
-                  </button>
+              <p className="pp-note pp-wide">
+                {ncards === 0
+                  ? "Open an island's profile and press Collect card. Taller islands give rarer cards."
+                  : `${ncards} of ${rooms.length} islands, ${total} ${total === 1 ? "card" : "cards"}${signed ? `, ${signed} signed` : ""}. Each island has ${VARIANTS.length} versions: come back at night, in the rain, at golden hour or when it snows where the owner lives.`}
+              </p>
+              {[...rooms].sort((a, b) => cardsOf(cards, b.id).length - cardsOf(cards, a.id).length).map((r) =>
+                cardsOf(cards, r.id).length ? (
+                  cardsOf(cards, r.id).map((c) => (
+                    <button key={`${r.id}${c.variant}`} className="pp-card" onClick={() => setOpen({ room: r, entry: c })} aria-label={`${r.profile.name}, ${VARIANT_INFO[c.variant].name} card`}>
+                      <Card room={r} rooms={rooms} art={c.art || null} variant={c.variant} facts={c.facts} small />
+                    </button>
+                  ))
                 ) : (
                   <button key={r.id} className="pp-card missing" onClick={() => onGo(r.id)} aria-label={`${r.profile.name}, not collected. Go there.`} title={`Go to ${r.profile.name}`}>
                     <span>?</span>
@@ -183,7 +193,7 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
           Close
         </button>
       </div>
-      {open && <CardReveal room={open} rooms={rooms} art={cards[open.id]?.art || null} isNew={false} onClose={() => setOpen(null)} />}
+      {open && <CardReveal room={open.room} rooms={rooms} art={open.entry.art || null} variant={open.entry.variant} facts={open.entry.facts} isNew={false} onClose={() => setOpen(null)} />}
     </div>
   );
 }

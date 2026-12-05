@@ -3,23 +3,116 @@ import { useEffect, useRef, useState } from "react";
 import type { PublicRoom } from "@/lib/rooms";
 import { towerTiles } from "./world/layout";
 import { sound } from "./world/audio";
+import { atmo, fx } from "./world/fx";
+import { weatherKind, type IslandWeather } from "@/lib/weather";
 
 /**
- * Collectible trading cards: one per island, with the island's own render as the art.
- * Higher islands are rarer cards with more foil. Collect from a profile, keep them in the passport,
- * save or share them as an image.
+ * Collectible trading cards, with the island's own render as the art. Higher islands are rarer.
+ * Every card also remembers the moment it was collected: a night card, a rain card, a snow card when
+ * it is really snowing where the owner lives, a launch-week card, a card with the whale in the sky.
+ * The server numbers each one (the 7th card ever collected of that island), marks its edition (which
+ * approved version of the island it shows) and carries the owner's signature once they sign it.
  */
 
-export type CardStore = Record<string, { art: string; at: string }>;
+export type Variant = "day" | "golden" | "night" | "rain" | "snow" | "storm" | "launch" | "rainbow" | "whale";
+export const VARIANT_INFO: Record<Variant, { name: string; hint: string }> = {
+  day: { name: "Daylight", hint: "any clear day" },
+  golden: { name: "Golden hour", hint: "at sunrise or sunset" },
+  night: { name: "Night", hint: "after dark" },
+  rain: { name: "Rain", hint: "when it rains over the islands" },
+  snow: { name: "Snow", hint: "when it's really snowing where the owner lives" },
+  storm: { name: "Thunderstorm", hint: "during a real storm at the owner's" },
+  launch: { name: "Launch week", hint: "in the week the owner launches something" },
+  rainbow: { name: "Rainbow", hint: "just after a rainbow" },
+  whale: { name: "Cloud whale", hint: "right after the cloud whale surfaces" },
+};
+export const VARIANTS = Object.keys(VARIANT_INFO) as Variant[];
+
+/** what the server knows about a card */
+export type CardFacts = { serial: number; edition: number; versionId: string | null; votes: number; signedAt: string | null; signedBy: string | null; signNote: string | null };
+export type CardEntry = { roomId: string; variant: Variant; art: string; at: string; facts?: CardFacts };
+export type CardStore = Record<string, CardEntry>;
+export const cardKey = (roomId: string, v: Variant) => `${roomId}|${v}`;
+
+// sky moments the card can catch, remembered for a minute or two
+const sky = { whale: 0, rainbow: 0 };
+if (typeof window !== "undefined")
+  fx.on((e) => {
+    if (e.type === "whale-seen") sky.whale = Date.now();
+    if (e.type === "rainbow") sky.rainbow = Date.now();
+  });
+
+/** the variant you would get by collecting this island right now */
+export function variantNow(room: PublicRoom, wx?: IslandWeather | null): Variant {
+  if (room.beacon) return "launch";
+  if (Date.now() - sky.whale < 90_000) return "whale";
+  if (Date.now() - sky.rainbow < 120_000) return "rainbow";
+  const k = wx ? weatherKind(wx.code) : null;
+  if (k === "snow") return "snow";
+  if (k === "storm") return "storm";
+  if (atmo.night > 0.6) return "night";
+  if (atmo.rain > 0.5) return "rain";
+  const h = atmo.hour;
+  if ((h > 5.3 && h < 8) || (h > 17.3 && h < 19.6)) return "golden";
+  return "day";
+}
 
 export function loadCards(): CardStore {
   try {
     const v = JSON.parse(localStorage.getItem("vt_cards") ?? "{}");
-    return v && typeof v === "object" ? v : {};
+    if (!v || typeof v !== "object") return {};
+    // older collections kept one card per island, keyed by the island alone
+    const out: CardStore = {};
+    for (const [k, e] of Object.entries(v as Record<string, Partial<CardEntry>>)) {
+      if (!e || typeof e !== "object") continue;
+      const roomId = e.roomId ?? k.split("|")[0];
+      const variant = (e.variant && VARIANTS.includes(e.variant) ? e.variant : "day") as Variant;
+      out[cardKey(roomId, variant)] = { roomId, variant, art: e.art ?? "", at: e.at ?? new Date().toISOString(), facts: e.facts };
+    }
+    return out;
   } catch {
     return {};
   }
 }
+/** cards of one island, in variant order */
+export const cardsOf = (store: CardStore, roomId: string) => VARIANTS.flatMap((v) => (store[cardKey(roomId, v)] ? [store[cardKey(roomId, v)]] : []));
+
+function visitor() {
+  let id = localStorage.getItem("vt_visitor");
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem("vt_visitor", id);
+  }
+  return id;
+}
+
+/** record the card on the server, which numbers it; works offline too, just without the facts */
+export async function registerCard(roomId: string, variant: Variant): Promise<CardFacts | undefined> {
+  const res = await fetch("/api/cards", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ roomId, variant, visitor: visitor(), name: localStorage.getItem("vt_name") }),
+  }).catch(() => null);
+  if (!res?.ok) return undefined;
+  const j = await res.json().catch(() => null);
+  return j?.card;
+}
+
+/** fresh serials and signatures for the whole collection */
+export async function refreshCards(): Promise<CardStore> {
+  const store = loadCards();
+  const res = await fetch(`/api/cards?visitor=${encodeURIComponent(visitor())}`).catch(() => null);
+  if (!res?.ok) return store;
+  const j = (await res.json().catch(() => null)) as { cards?: (CardFacts & { roomId: string; variant: Variant })[] } | null;
+  for (const c of j?.cards ?? []) {
+    const e = store[cardKey(c.roomId, c.variant)];
+    if (e) e.facts = { serial: c.serial, edition: c.edition, versionId: c.versionId, votes: c.votes, signedAt: c.signedAt, signedBy: c.signedBy, signNote: c.signNote };
+  }
+  saveCards(store);
+  return store;
+}
+
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 export function saveCards(c: CardStore) {
   try {
     localStorage.setItem("vt_cards", JSON.stringify(c));
@@ -67,7 +160,7 @@ export function cardNumber(r: PublicRoom, rooms: PublicRoom[]) {
   return order.findIndex((x) => x.id === r.id) + 1;
 }
 
-export function Card({ room, rooms, art, small }: { room: PublicRoom; rooms: PublicRoom[]; art: string | null; small?: boolean }) {
+export function Card({ room, rooms, art, small, variant = "day", facts }: { room: PublicRoom; rooms: PublicRoom[]; art: string | null; small?: boolean; variant?: Variant; facts?: CardFacts }) {
   const ref = useRef<HTMLDivElement>(null);
   const rr = rarity(room);
   const tiles = towerTiles(room.net);
@@ -95,7 +188,7 @@ export function Card({ room, rooms, art, small }: { room: PublicRoom; rooms: Pub
   return (
     <div
       ref={ref}
-      className={`tcard r${rr.level}${small ? " small" : ""}`}
+      className={`tcard r${rr.level} v-${variant}${small ? " small" : ""}`}
       style={{ ["--accent" as string]: room.spec?.accent ?? "#FFB547" }}
       onPointerMove={onMove}
       onPointerLeave={onLeave}
@@ -109,7 +202,17 @@ export function Card({ room, rooms, art, small }: { room: PublicRoom; rooms: Pub
             ))}
           </span>
         </header>
-        <div className="tcard-art">{art ? <img src={art} alt="" /> : <span />}</div>
+        <div className="tcard-art">
+          {art ? <img src={art} alt="" /> : <span />}
+          {variant !== "day" && <span className="tcard-variant">{VARIANT_INFO[variant].name}</span>}
+          {facts?.versionId && facts.versionId !== room.versionId && <span className="tcard-retired">Retired edition</span>}
+          {facts?.signedAt && (
+            <span className="tcard-sign" aria-label={`Signed by ${facts.signedBy ?? "the owner"}`}>
+              {facts.signNote && <i>{facts.signNote}</i>}
+              {facts.signedBy ?? "the owner"}
+            </span>
+          )}
+        </div>
         <p className="tcard-type">{[p.category, p.country ?? p.location].filter(Boolean).join(", ")}</p>
         {!small && (
           <>
@@ -127,14 +230,21 @@ export function Card({ room, rooms, art, small }: { room: PublicRoom; rooms: Pub
                 </span>
               )}
             </div>
+            {p.card?.move && (
+              <p className="tcard-move">
+                <b>{p.card.move.name}</b> {p.card.move.text}
+              </p>
+            )}
+            {p.card?.flavour && <p className="tcard-flavour">{p.card.flavour}</p>}
           </>
         )}
         <footer>
-          <span>{p.owner ?? "Vibe Tribe"}</span>
+          <span>{facts ? `No. ${facts.serial}, ${ordinal(facts.edition)} edition` : (p.owner ?? "Vibe Tribe")}</span>
           <span>
             {rr.name}, #{String(n).padStart(2, "0")} of {rooms.length}
           </span>
         </footer>
+        {facts && !small && <p className="tcard-born">Collected at {facts.votes} {facts.votes === 1 ? "vote" : "votes"}</p>}
       </div>
       <div className="tcard-foil" aria-hidden />
       <div className="tcard-shine" aria-hidden />
@@ -160,7 +270,7 @@ function wrap(g: CanvasRenderingContext2D, text: string, x: number, y: number, w
   if (line && n < max) g.fillText(line, x, y + n * lh);
 }
 
-export async function cardPng(room: PublicRoom, rooms: PublicRoom[], art: string | null): Promise<Blob | null> {
+export async function cardPng(room: PublicRoom, rooms: PublicRoom[], art: string | null, variant: Variant = "day", facts?: CardFacts): Promise<Blob | null> {
   const W = 750,
     H = 1050;
   const c = document.createElement("canvas");
@@ -241,6 +351,33 @@ export async function cardPng(room: PublicRoom, rooms: PublicRoom[], art: string
   g.beginPath();
   g.roundRect(ax, ay, aw, ah, 16);
   g.stroke();
+  // the moment it was collected, and the owner's signature
+  if (variant !== "day") {
+    g.font = `700 26px ${body}`;
+    const label = VARIANT_INFO[variant].name;
+    const w = g.measureText(label).width + 32;
+    g.fillStyle = ink;
+    g.beginPath();
+    g.roundRect(ax + 16, ay + 16, w, 44, 22);
+    g.fill();
+    g.fillStyle = "#FFFBF3";
+    g.textBaseline = "middle";
+    g.fillText(label, ax + 32, ay + 39);
+  }
+  if (facts?.signedAt) {
+    g.save();
+    g.translate(ax + aw - 40, ay + ah - 40);
+    g.rotate(-0.12);
+    g.textAlign = "right";
+    g.fillStyle = "#B8860B";
+    g.font = `italic 700 40px ${font}`;
+    g.fillText(facts.signedBy ?? "Signed", 0, 0);
+    if (facts.signNote) {
+      g.font = `italic 500 24px ${font}`;
+      g.fillText(facts.signNote, 0, -44);
+    }
+    g.restore();
+  }
   // type line
   let y = ay + ah + 44;
   g.fillStyle = ink;
@@ -279,7 +416,7 @@ export async function cardPng(room: PublicRoom, rooms: PublicRoom[], art: string
   // footer
   g.font = `600 24px ${body}`;
   g.fillStyle = "rgba(45,35,70,0.7)";
-  g.fillText((p.owner ?? "Vibe Tribe").slice(0, 26), 64, H - 74);
+  g.fillText(facts ? `No. ${facts.serial}, ${ordinal(facts.edition)} edition` : (p.owner ?? "Vibe Tribe").slice(0, 26), 64, H - 74);
   g.textAlign = "right";
   g.fillText(`${rr.name}, #${String(cardNumber(room, rooms)).padStart(2, "0")} of ${rooms.length}`, W - 64, H - 74);
   return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
@@ -287,7 +424,23 @@ export async function cardPng(room: PublicRoom, rooms: PublicRoom[], art: string
 
 /* ---------- the reveal: the card flips over from its back ---------- */
 
-export function CardReveal({ room, rooms, art, isNew, onClose }: { room: PublicRoom; rooms: PublicRoom[]; art: string | null; isNew: boolean; onClose: () => void }) {
+export function CardReveal({
+  room,
+  rooms,
+  art,
+  isNew,
+  onClose,
+  variant = "day",
+  facts,
+}: {
+  room: PublicRoom;
+  rooms: PublicRoom[];
+  art: string | null;
+  isNew: boolean;
+  onClose: () => void;
+  variant?: Variant;
+  facts?: CardFacts;
+}) {
   const [flipped, setFlipped] = useState(!isNew);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -314,12 +467,12 @@ export function CardReveal({ room, rooms, art, isNew, onClose }: { room: PublicR
 
   async function save() {
     setBusy(true);
-    const blob = await cardPng(room, rooms, art);
+    const blob = await cardPng(room, rooms, art, variant, facts);
     setBusy(false);
     if (!blob) return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `vibe-tribe-card-${room.slug}.png`;
+    a.download = `vibe-tribe-card-${room.slug}-${variant}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     sound.play("confirm", 0.5);
@@ -327,7 +480,7 @@ export function CardReveal({ room, rooms, art, isNew, onClose }: { room: PublicR
   async function share() {
     const url = `${location.origin}/p/${room.slug}`;
     setBusy(true);
-    const blob = await cardPng(room, rooms, art);
+    const blob = await cardPng(room, rooms, art, variant, facts);
     setBusy(false);
     const file = blob ? new File([blob], `vibe-tribe-card-${room.slug}.png`, { type: "image/png" }) : null;
     const data: ShareData = { title: `${room.profile.name} on Vibe Tribe`, text: room.profile.tagline, url };
@@ -357,17 +510,26 @@ export function CardReveal({ room, rooms, art, isNew, onClose }: { room: PublicR
             <b>Vibe Tribe</b>
           </div>
           <div className="card-front">
-            <Card room={room} rooms={rooms} art={art} />
+            <Card room={room} rooms={rooms} art={art} variant={variant} facts={facts} />
           </div>
         </div>
         <div className={`card-caption${flipped ? " show" : ""}`}>
           <p>
             {isNew ? (
               <>
-                <b>{rr.name} card collected.</b> It&apos;s in your passport.
+                <b>
+                  {variant === "day" ? rr.name : `${VARIANT_INFO[variant].name} ${rr.name.toLowerCase()}`} card collected
+                  {facts ? `, No. ${facts.serial}` : ""}.
+                </b>{" "}
+                {facts?.serial === 1 ? "You're the very first to collect this island. " : ""}It&apos;s in your passport.
               </>
             ) : (
-              <b>{rr.name} card</b>
+              <>
+                <b>
+                  {variant === "day" ? rr.name : `${VARIANT_INFO[variant].name} ${rr.name.toLowerCase()}`} card
+                </b>
+                {facts?.signedAt ? `, signed by ${facts.signedBy ?? "the owner"}` : ""}
+              </>
             )}
           </p>
           <div className="picker-actions">

@@ -82,6 +82,20 @@ Built for the DollarVibeClub Solo Buildathon.
 - **Trading cards.** Every island is a collectible card with its own render as the art. Taller islands give rarer
   cards with more foil, and launches are a launch edition. Collect from a profile, keep them in the passport, tilt
   them to catch the light, and save one as an image or share the island.
+- **Cards of the moment.** The card you collect depends on the island's real sky right then: day, golden hour,
+  night, rain, snow, storm, launch, rainbow or cloud whale, so there are nine to find per island. Each card carries
+  real facts from the server: its serial number ("No. 3", the third card ever collected of that island), the edition
+  (which approved version of the island it shows, marked Retired once the island changes) and the votes it had that
+  day. Owners see who collected their card in Your room and can sign one or all of them with a short note; the
+  collector sees a gold signature appear on the card. An owner's agent can write the card's special move and
+  flavour text over MCP (`write_room_card`), as a private draft like any other change.
+- **Ask the island.** Visitors ask an owner a question from the profile. If the profile already says it (price,
+  location, hours, how to reach them, skills, traction) the island answers at once, privately. Anything else waits
+  for the owner, who answers in Your room, or for their agent over MCP (`list_visitor_questions`,
+  `answer_visitor_question`); those answers go on the island's public Q&A board and a paper plane brings the
+  answer back to the visitor if they're on the map.
+- **Sleeping islands.** While an island is closed by its opening hours, its night lights stay off and little z's
+  drift up over it.
 - **A storybook look.** One screen pass, written for this world (`Paint.tsx`), draws plum ink lines on every
   silhouette and crease, matching the sticker outlines of the interface, and tints shadows lavender and
   highlights peach. Soft ambient occlusion settles furniture into its corners, and over the whole map the top
@@ -210,6 +224,8 @@ City Kit Commercial, RPG Audio, Interface Sounds, Impact Sounds and Music Jingle
 - `src/components/WorldMap.tsx`: the screen chrome over the world (room card, search, tour, character picker, profile)
 - `src/components/WorldExtras.tsx`: passport and stamps, paper-plane note composer, emote tray, photo mode
 - `src/components/TradingCard.tsx`: collectible island cards, the flip reveal and the PNG export
+- `src/lib/cards.ts`: card collects, serials, editions and signatures
+- `src/lib/questions.ts`: Ask the island, instant profile answers and the Q&A board
 - `src/lib/hours.ts`: opening hours in the owner's time zone, labelled in the visitor's
 - `src/components/ProfilePanel.tsx`: the full-width profile with votes, share link, QR code and guestbook
 - `src/lib/agent.ts`: the actions behind both MCP and the REST API
