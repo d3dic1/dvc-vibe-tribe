@@ -97,11 +97,38 @@ const SCHEMA = [
     text TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    room_id TEXT,
+    actor TEXT,
+    data TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  // courier quests: an owner asks the tribe for an introduction, visitors carry it to an island that fits
+  `CREATE TABLE IF NOT EXISTS quests (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS deliveries (
+    id TEXT PRIMARY KEY,
+    quest_id TEXT NOT NULL,
+    to_room_id TEXT NOT NULL,
+    courier TEXT NOT NULL,
+    visitor TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_room ON room_versions(room_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_versions_status ON room_versions(status)`,
 ];
 
-type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void> } };
+/** bump when SCHEMA gains a table, so a long-running dev server re-applies it */
+const SCHEMA_VERSION = 3;
+type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void>; v?: number } };
 const g = globalThis as G;
 
 function makeClient(): Client {
@@ -114,14 +141,28 @@ function makeClient(): Client {
 }
 
 export async function getDb(): Promise<Client> {
+  if (g.__vtDb && g.__vtDb.v !== SCHEMA_VERSION) {
+    const { client, ready } = g.__vtDb;
+    g.__vtDb = {
+      client,
+      v: SCHEMA_VERSION,
+      ready: ready.then(async () => {
+        for (const stmt of SCHEMA) await client.execute(stmt);
+      }),
+    };
+  }
   if (!g.__vtDb) {
     const client = makeClient();
     const ready = (async () => {
       for (const stmt of SCHEMA) await client.execute(stmt);
+      // walkable world: where each visitor stands and which character they picked
+      for (const col of ["x REAL", "z REAL", "avatar TEXT", "name TEXT"]) {
+        await client.execute(`ALTER TABLE presence ADD COLUMN ${col}`).catch(() => {});
+      }
       const { seedIfEmpty } = await import("./seed");
       await seedIfEmpty(client);
     })();
-    g.__vtDb = { client, ready };
+    g.__vtDb = { client, ready, v: SCHEMA_VERSION };
     ready.catch(() => {
       g.__vtDb = undefined;
     });
@@ -148,3 +189,14 @@ export async function run(sql: string, args: InValue[] = []) {
 
 export const now = () => new Date().toISOString();
 export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+
+/**
+ * Shared moments in the world (a vote, a paper-plane note, a launch, an emote). The presence heartbeat
+ * hands each visitor the ones they have not seen, so everyone on the map sees petals, planes and fireworks.
+ */
+export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent";
+export async function logEvent(kind: WorldEventKind, roomId: string | null, actor: string | null, data: Record<string, unknown> = {}) {
+  await run("INSERT INTO events (kind, room_id, actor, data, created_at) VALUES (?, ?, ?, ?, ?)", [kind, roomId, actor, JSON.stringify(data), now()]).catch(() => {});
+  // keep a day of history at most
+  if (Math.random() < 0.05) await run("DELETE FROM events WHERE created_at < ?", [new Date(Date.now() - 864e5).toISOString()]).catch(() => {});
+}

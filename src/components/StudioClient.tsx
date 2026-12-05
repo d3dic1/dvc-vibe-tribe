@@ -2,8 +2,6 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { VersionView } from "@/lib/rooms";
-import { RoomGraphic } from "./RoomGraphic";
-import { SketchDefs } from "./Sketch";
 
 type Conn = { kind: "api" | "mcp"; agent: string | null; first_seen: string; last_seen: string };
 type Room = { id: string; slug: string; gx: number | null; gy: number | null; approved_version_id: string | null } | null;
@@ -105,6 +103,30 @@ export default function StudioClient({ user: u0, initial }: Props) {
       setMsg({ ok: j.message });
       setLaunch({ text: "", url: "" });
     }
+  }
+
+  // an ask to the tribe: visitors carry it to islands that could help
+  type MyQuest = { id: string; ask: string; createdAt: string; deliveries: { to_room_id: string; courier: string; created_at: string; slug: string }[] } | null;
+  const [quest, setQuest] = useState<MyQuest>(null);
+  const [askText, setAskText] = useState("");
+  useEffect(() => {
+    fetch("/api/studio/quest")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setQuest(j.quest))
+      .catch(() => {});
+  }, [room?.gx]);
+  async function postAsk(e: React.FormEvent) {
+    e.preventDefault();
+    const j = await post("/api/studio/quest", { ask: askText }, "ask");
+    if (j) {
+      setQuest(j.quest);
+      setAskText("");
+      setMsg({ ok: "Your ask is waiting on your island as a parcel. Visitors who know someone will carry it over." });
+    }
+  }
+  async function closeAsk() {
+    const j = await post("/api/studio/quest", { close: true }, "ask");
+    if (j) setQuest(j.quest);
   }
 
   const mcpUrl = secrets.mcpUrl ?? `${origin}/api/mcp/<your-link-token>`;
@@ -273,10 +295,7 @@ export default function StudioClient({ user: u0, initial }: Props) {
             <ul className="versions">
               {versions.map((v) => (
                 <li key={v.id} className="version">
-                  <svg viewBox="-140 -90 280 240" aria-hidden>
-                    <SketchDefs />
-                    <RoomGraphic spec={v.spec} imageUrl={v.hasImage ? `/api/rooms/image/${v.id}` : null} seed={v.id} accent={v.spec?.accent} />
-                  </svg>
+                  <IslandChip floor={v.spec?.floor.tone} accent={v.spec?.accent} image={v.hasImage ? `/api/rooms/image/${v.id}` : null} />
                   <div className="meta">
                     <b>{v.profile.name}</b>
                     <span className="muted">
@@ -309,12 +328,52 @@ export default function StudioClient({ user: u0, initial }: Props) {
           <span className="step-mark">★</span>
           <div>
             <h2>Light up your room</h2>
-            <p>Post a launch update. A beam of light rises over your room on the map for 48 hours, and it appears in the Lit tonight strip.</p>
+            <p>Post a launch update. A beam of light rises over your island for 48 hours, and it appears in the Launched this week strip.</p>
             <form onSubmit={postLaunch} className="review-actions">
               <input value={launch.text} onChange={(e) => setLaunch({ ...launch, text: e.target.value })} placeholder="What did you launch?" maxLength={140} required />
               <input value={launch.url} onChange={(e) => setLaunch({ ...launch, url: e.target.value })} placeholder="Link (optional)" style={{ flex: "0 1 220px" }} />
               <button className="lit" disabled={busy === "launch"}>
                 Post launch
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+
+      {onMap && (
+        <section className="step done">
+          <span className="step-mark">✉</span>
+          <div>
+            <h2>Ask the tribe for an introduction</h2>
+            <p>
+              Say who you are looking for. A parcel appears over your island, and visitors who know someone can carry it to an island that fits. Each delivery leaves an introduction in your guestbook
+              and in theirs.
+            </p>
+            {quest ? (
+              <div className="ask-now">
+                <p>
+                  <b>Your ask:</b> “{quest.ask}”
+                </p>
+                {quest.deliveries.length ? (
+                  <ul>
+                    {quest.deliveries.map((d) => (
+                      <li key={d.created_at + d.to_room_id}>
+                        {d.courier} carried it to <a href={`/p/${d.slug}`}>{d.slug}</a>, {ago(d.created_at)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">No deliveries yet. They show up here and in your guestbook.</p>
+                )}
+                <button className="ghost small" onClick={closeAsk} disabled={busy === "ask"}>
+                  Close this ask
+                </button>
+              </div>
+            ) : null}
+            <form onSubmit={postAsk} className="review-actions">
+              <input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder={quest ? "Replace it with a new ask" : "For example: a designer who knows Webflow"} maxLength={120} minLength={8} required />
+              <button className="lit" disabled={busy === "ask"}>
+                {quest ? "Replace ask" : "Post ask"}
               </button>
             </form>
           </div>
@@ -340,5 +399,24 @@ function Copy({ text }: { text: string }) {
         {done ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+/** a small floating-island badge for each draft; the full 3D view is one click away in Preview */
+function IslandChip({ floor = "#F4EBDD", accent = "#FFB547", image }: { floor?: string; accent?: string; image: string | null }) {
+  return (
+    <svg viewBox="0 0 120 96" aria-hidden className="island-chip">
+      <path d="M14 40 L60 18 L106 40 L60 62 Z" fill={floor} stroke="#2D2346" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M14 40 L60 62 L106 40 L104 46 L60 68 L16 46 Z" fill="#BFE5A6" stroke="#2D2346" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M16 46 L60 68 L104 46 L80 70 L60 92 L40 70 Z" fill="#C9A7BF" stroke="#2D2346" strokeWidth="2.5" strokeLinejoin="round" />
+      {image ? (
+        <image href={image} x="22" y="-4" width="76" height="76" preserveAspectRatio="xMidYMid meet" />
+      ) : (
+        <>
+          <path d="M66 22 L84 31 L84 12 L66 3 Z" fill={accent} stroke="#2D2346" strokeWidth="2" strokeLinejoin="round" />
+          <rect x="70" y="12" width="9" height="7" fill="#2D2346" transform="skewY(26)" />
+        </>
+      )}
+    </svg>
   );
 }

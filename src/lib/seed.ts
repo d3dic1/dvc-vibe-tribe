@@ -15,8 +15,8 @@ const ROOMS: SeedRoom[] = [
     gx: -1,
     gy: 1,
     spec: {
-      floor: { pattern: "concrete", tone: "#283149" },
-      walls: { back: "both", tone: "#1F2840", window: true },
+      floor: { pattern: "concrete", tone: "#EDE6F5" },
+      walls: { back: "both", tone: "#F6D9CF", window: true },
       accent: "#6FD3C2",
       sign: { text: "CoLateral", style: "neon" },
       screen: { mode: "chart" },
@@ -32,6 +32,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "CoLateral",
+      hours: {tz: "America/Toronto",days: [1,2,3,4,5],open: "09:00",close: "17:00"},
       tagline: "A shared canvas for AI-built tools.",
       owner: "Nic Vandewetering",
       location: "Ontario, Canada",
@@ -51,8 +52,8 @@ const ROOMS: SeedRoom[] = [
     gx: -1,
     gy: 0,
     spec: {
-      floor: { pattern: "tiles", tone: "#24304D" },
-      walls: { back: "right", tone: "#1E2945" },
+      floor: { pattern: "tiles", tone: "#DDEBF7" },
+      walls: { back: "right", tone: "#BFD7F2" },
       accent: "#8FB8FF",
       sign: { text: "breezedeploy", style: "board" },
       screen: { mode: "terminal", text: "deploy ok" },
@@ -67,6 +68,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "breezedeploy",
+      hours: {tz: "Europe/London",days: [1,2,3,4,5],open: "08:00",close: "18:00"},
       tagline: "Deploy a web app from a chat command.",
       category: "Developer tools",
       skills: ["Deployment", "Chat ops"],
@@ -80,8 +82,8 @@ const ROOMS: SeedRoom[] = [
     gy: 2,
     bonus: 10,
     spec: {
-      floor: { pattern: "carpet", tone: "#2B2440" },
-      walls: { back: "both", tone: "#221D36" },
+      floor: { pattern: "carpet", tone: "#F7DDE3" },
+      walls: { back: "both", tone: "#E9C6D9" },
       accent: "#FF6B5E",
       sign: { text: "ON AIR", style: "neon" },
       screen: { mode: "play" },
@@ -97,6 +99,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "TOMMYYIPXYZ",
+      hours: {tz: "Europe/Brussels",days: [5,6,0],open: "11:00",close: "23:00"},
       tagline: "YouTube channel for people building with AI.",
       owner: "Tommy",
       country: "Belgium",
@@ -118,8 +121,8 @@ const ROOMS: SeedRoom[] = [
     gx: 0,
     gy: -1,
     spec: {
-      floor: { pattern: "concrete", tone: "#22303A" },
-      walls: { back: "left", tone: "#1C2A33", window: true },
+      floor: { pattern: "concrete", tone: "#E3F1DC" },
+      walls: { back: "left", tone: "#CDE6C8", window: true },
       accent: "#7ED957",
       sign: { text: "VITAL", style: "board" },
       screen: { mode: "chart" },
@@ -135,6 +138,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "VITAL",
+      hours: {tz: "America/New_York",days: [1,2,3,4,5,6],open: "07:00",close: "19:00"},
       tagline: "Track workouts, food and water together.",
       category: "Health and fitness",
       skills: ["Fitness tracking", "Nutrition"],
@@ -147,8 +151,8 @@ const ROOMS: SeedRoom[] = [
     gx: 2,
     gy: 0,
     spec: {
-      floor: { pattern: "terrazzo", tone: "#2A2F45" },
-      walls: { back: "none", tone: "#1F2840" },
+      floor: { pattern: "terrazzo", tone: "#F4EBDD" },
+      walls: { back: "none", tone: "#F6D9CF" },
       accent: "#F4B860",
       sign: { text: "Vibe Club", style: "marquee" },
       screen: { mode: "text", text: "join us" },
@@ -163,6 +167,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "DollarVibeClub",
+      hours: {tz: "America/Los_Angeles",days: [0,1,2,3,4,5,6],open: "00:00",close: "24:00"},
       tagline: "A virtual square for the Vibe Club community.",
       category: "Community",
       skills: ["Community", "Buildathons"],
@@ -176,8 +181,8 @@ const ROOMS: SeedRoom[] = [
     gx: 2,
     gy: 1,
     spec: {
-      floor: { pattern: "grass", tone: "#23402F" },
-      walls: { back: "none", tone: "#1F2840" },
+      floor: { pattern: "grass", tone: "#BFE3A8" },
+      walls: { back: "none", tone: "#F6D9CF" },
       accent: "#FF8A65",
       sign: { text: "Pomodoro", style: "board" },
       screen: { mode: "clock" },
@@ -192,6 +197,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "B2G Pomodoro",
+      hours: {tz: "Asia/Singapore",days: [1,2,3,4,5],open: "09:00",close: "18:00"},
       tagline: "A focus timer set in painted scenery.",
       category: "Productivity",
       skills: ["Focus", "Pomodoro"],
@@ -204,8 +210,8 @@ const ROOMS: SeedRoom[] = [
     gx: 1,
     gy: -1,
     spec: {
-      floor: { pattern: "boards", tone: "#2B2C48" },
-      walls: { back: "both", tone: "#23233D", window: true },
+      floor: { pattern: "boards", tone: "#E8E0F7" },
+      walls: { back: "both", tone: "#D5C8F0", window: true },
       accent: "#B69CFF",
       sign: { text: "NovaFront", style: "neon" },
       screen: { mode: "text", text: "booked" },
@@ -221,6 +227,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "NovaFront",
+      hours: {tz: "Europe/Lisbon",days: [1,2,3,4,5],open: "10:00",close: "19:00"},
       tagline: "Portfolio sites and bookings for freelancers.",
       category: "Websites for freelancers",
       skills: ["Portfolio sites", "Bookings"],
@@ -233,8 +240,8 @@ const ROOMS: SeedRoom[] = [
     gx: 0,
     gy: 2,
     spec: {
-      floor: { pattern: "tiles", tone: "#2D2A3E" },
-      walls: { back: "both", tone: "#252236" },
+      floor: { pattern: "tiles", tone: "#FBF0D2" },
+      walls: { back: "both", tone: "#F5DFAE" },
       accent: "#FFC857",
       sign: { text: "Hey Quad", style: "board" },
       screen: { mode: "wave" },
@@ -250,6 +257,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "Hey Quad",
+      hours: {tz: "Australia/Sydney",days: [1,2,3,4,5],open: "08:00",close: "17:00"},
       tagline: "Business phones with an AI receptionist.",
       category: "Business phones",
       skills: ["AI receptionist", "Telephony"],
@@ -262,8 +270,8 @@ const ROOMS: SeedRoom[] = [
     gx: 2,
     gy: 2,
     spec: {
-      floor: { pattern: "boards", tone: "#2A3045" },
-      walls: { back: "right", tone: "#202840" },
+      floor: { pattern: "boards", tone: "#E4EEF7" },
+      walls: { back: "right", tone: "#C9DDF0" },
       accent: "#4FA3E0",
       sign: { text: "YipLabs", style: "board" },
       screen: { mode: "terminal", text: "wp ok" },
@@ -279,6 +287,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "YipLabs.be",
+      hours: {tz: "Europe/Brussels",days: [1,2,3,4,5],open: "09:00",close: "17:30"},
       tagline: "Hunter builds custom WordPress websites.",
       owner: "Hunter",
       category: "Web design",
@@ -293,8 +302,8 @@ const ROOMS: SeedRoom[] = [
     gx: -1,
     gy: -1,
     spec: {
-      floor: { pattern: "terrazzo", tone: "#2E2C3A" },
-      walls: { back: "both", tone: "#25232F" },
+      floor: { pattern: "terrazzo", tone: "#F1E6D6" },
+      walls: { back: "both", tone: "#E2CFB4" },
       accent: "#E3C28B",
       sign: { text: "Vestige", style: "board" },
       screen: { mode: "wave" },
@@ -310,6 +319,7 @@ const ROOMS: SeedRoom[] = [
     },
     profile: {
       name: "Vestige",
+      hours: {tz: "America/Toronto",days: [0,1,2,3,4,5,6],open: "20:00",close: "02:00"},
       tagline: "Read or hear stories of history and myth.",
       category: "Stories and learning",
       skills: ["History", "Myth", "Audio stories"],

@@ -1,13 +1,29 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useProgress } from "@react-three/drei";
 import type { PublicRoom } from "@/lib/rooms";
-import { RoomGraphic, HIT_POLY } from "./RoomGraphic";
-import { Sketch, SketchDefs } from "./Sketch";
-import { drawPlaza } from "@/lib/art/plaza";
-import { cellToWorld, tileCenter, LEVEL, TILE_H, TILE_W, P } from "@/lib/art/iso";
+import { matchNeed } from "@/lib/match";
+import { weatherLine, type IslandWeather } from "@/lib/weather";
+import type { WorldQuest } from "./world/Courier";
+import { FieldGuide, useFieldGuide, type StepId } from "./FieldGuide";
+import { atmo } from "./world/fx";
 import { ProfilePanel } from "./ProfilePanel";
 import { SearchPalette } from "./SearchPalette";
+import type { SceneApi, Other, CamMode } from "./world/Scene";
+import type { Caption } from "./world/cinematic";
+import { AVATARS, DEFAULT_AVATAR, safeAvatar, towerTiles as tiles, towerHeight } from "./world/layout";
+import { sound } from "./world/audio";
+import { fx, TIME_MODES, type Emote, type TimeMode, type WeatherMode } from "./world/fx";
+import { openStatus, openLabel, type OpenStatus } from "@/lib/hours";
+import { Passport, StampFlash, NoteComposer, EmoteTray, PhotoMode, loadVisits, saveVisits, type Visits } from "./WorldExtras";
+import { Landing, type Boarding } from "./Landing";
+import { landing, type LandingStop } from "./world/landing";
+import type { AgentWork } from "./world/AgentBots";
+import { useRouter } from "next/navigation";
+
+const Scene = dynamic(() => import("./world/Scene"), { ssr: false });
 
 export type Viewer = { username: string; displayName: string | null; isAdmin: boolean; isMember: boolean } | null;
 
@@ -17,14 +33,14 @@ type Props = {
   viewer: Viewer;
   myVotes: Record<string, number>;
   initialSlug?: string | null;
-  preview?: { roomId: string; banner: string } | null;
+  /** live: the owner is watching, so new drafts from their agent build in as they arrive */
+  preview?: { roomId: string; banner: string; versionId?: string; live?: boolean } | null;
 };
 
-type Cam = { x: number; y: number; k: number };
-const PLAZA_CELLS = new Set(["0,0", "1,0", "0,1", "1,1"]);
-const PLAZA_CENTER: [number, number] = [0, TILE_H];
+export const towerTiles = tiles;
+export const towerLift = towerHeight;
+
 const reduceMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 function visitorId() {
   let id = localStorage.getItem("vt_visitor");
@@ -35,129 +51,459 @@ function visitorId() {
   return id;
 }
 
+function useSound() {
+  useSyncExternalStore(
+    (cb) => sound.subscribe(cb),
+    () => sound.snapshot(),
+    () => 0,
+  );
+  return { muted: sound.muted, music: sound.musicVolume, sfx: sound.sfxVolume };
+}
+
 export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes: initialVotes, initialSlug, preview }: Props) {
   const [rooms, setRooms] = useState(initialRooms);
+  // the owner's draft builds itself in when the preview opens, and again for every new draft
+  const [builds, setBuilds] = useState<Record<string, number>>(preview ? { [preview.roomId]: 1 } : {});
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+  const bumpBuild = useCallback((id: string) => setBuilds((b) => ({ ...b, [id]: (b[id] ?? 0) + 1 })), []);
+  // islands approved while you watch rise out of the clouds
+  const [rising, setRising] = useState<Record<string, boolean>>({});
+  const [ceremony, setCeremony] = useState<{ id: string; kind: "raise" | "rebuild"; key: number } | null>(null);
+  // the real weather where owners are, the routes people walk, and the asks waiting to be carried
+  const [weatherMap, setWeatherMap] = useState<Record<string, IslandWeather>>({});
+  const [trailList, setTrailList] = useState(trails);
+  const [quests, setQuests] = useState<WorldQuest[]>([]);
+  const [carrying, setCarrying] = useState<WorldQuest | null>(null);
+  const [standingIn, setStandingIn] = useState<string | null>(null);
+  const [delivering, setDelivering] = useState(false);
+  const [liveNote, setLiveNote] = useState<string | null>(null);
+  // the lantern bird: a need, and the islands it found for it, best first
+  const [lantern, setLantern] = useState<{ need: string; ids: string[]; n: number } | null>(null);
   const [votes, setVotes] = useState(initialVotes);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  const [cam, setCam] = useState<Cam>({ x: PLAZA_CENTER[0], y: PLAZA_CENTER[1] - 30, k: 1 });
   const [hover, setHover] = useState<string | null>(null);
-  const [pressed, setPressed] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
-  const [profile, setProfile] = useState<string | null>(null);
+  const [near, setNear] = useState<string | null>(null);
+  const [profile, setProfile] = useState<string | null>(initialSlug ?? null);
+  const [postcard, setPostcard] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [online, setOnline] = useState<number | null>(null);
+  const [others, setOthers] = useState<Other[]>([]);
   const [tour, setTour] = useState<{ i: number } | null>(null);
-  const [ready, setReady] = useState(false);
+  const [mode, setMode] = useState<CamMode>("overview");
+  const [avatar, setAvatar] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [firstVisit, setFirstVisit] = useState(false);
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  const svgRef = useRef<SVGSVGElement>(null);
-  const camRef = useRef(cam);
-  camRef.current = cam;
-  const anim = useRef<number | null>(null);
+  const [touch, setTouch] = useState(false);
+  const [reduce, setReduce] = useState(false);
+  const snd = useSound();
+  const muted = mounted && snd.muted;
+  const [cinemaKey, setCinemaKey] = useState(0);
+  const [shot, setShot] = useState<{ i: number; total: number; dur: number; caption: Caption } | null>(null);
+  const [firstPerson, setFirstPerson] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [timeMode, setTimeMode] = useState<TimeMode>("live");
+  const [weather, setWeather] = useState<WeatherMode>("live");
+  const [quiet, setQuiet] = useState(false);
+  const [clock, setClock] = useState(() => new Date());
+  const [visits, setVisits] = useState<Visits>({});
+  const [stampFlash, setStampFlash] = useState<{ id: string; date: string; key: number } | null>(null);
+  const [passport, setPassport] = useState(false);
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [emoteOpen, setEmoteOpen] = useState(false);
+  const [photo, setPhoto] = useState(false);
+  const [demo, setDemo] = useState(false);
+  // the landing page: on until the visitor climbs aboard; boarded while the airship sets down
+  const [landingOn, setLandingOn] = useState(false);
+  const [boarded, setBoarded] = useState(false);
+  const decided = useRef(false);
+  // owners' AI agents working right now, by island
+  const [agents, setAgents] = useState<Record<string, AgentWork>>({});
+  const guide = useFieldGuide(!preview && !demo);
+  const cinema = cinemaKey > 0;
+  const api = useRef<SceneApi>(null);
+  const cinemaRef = useRef(false);
+  cinemaRef.current = cinemaKey > 0;
   const lastRoom = useRef<string | null>(null);
+  const { progress } = useProgress();
+  const [loaded, setLoaded] = useState(false);
 
   const byId = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
   const bySlug = useMemo(() => new Map(rooms.map((r) => [r.slug, r])), [rooms]);
-  const plaza = useMemo(() => drawPlaza(), []);
   const firstBatch = useMemo(() => Math.min(...rooms.map((r) => (r.approvedAt ? Date.parse(r.approvedAt) : Infinity))), [rooms]);
+  const newIds = useMemo(
+    () => new Set(rooms.filter((r) => r.approvedAt && Date.parse(r.approvedAt) > firstBatch + 3600_000 && Date.now() - Date.parse(r.approvedAt) < 7 * 864e5).map((r) => r.id)),
+    [rooms, firstBatch],
+  );
+  const startRoomId = useMemo(() => (initialSlug ? (bySlug.get(initialSlug)?.id ?? null) : (preview?.roomId ?? null)), [initialSlug, bySlug, preview]);
+  const start = useMemo(() => ({ roomId: startRoomId }), [startRoomId]);
 
-  /* ---------- sizing ---------- */
   useEffect(() => {
-    const el = svgRef.current?.parentElement;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
-    return () => ro.disconnect();
-  }, []);
-
-  const fitK = useCallback(() => {
-    // fit the current neighbourhood comfortably
-    const xs = rooms.map((r) => cellToWorld(r.gx, r.gy)[0]);
-    const ys = rooms.map((r) => cellToWorld(r.gx, r.gy)[1]);
-    const minX = Math.min(-TILE_W, ...xs) - TILE_W / 2;
-    const maxX = Math.max(TILE_W, ...xs) + TILE_W / 2;
-    const minY = Math.min(0, ...ys) - 120;
-    const maxY = Math.max(TILE_H * 2, ...ys) + TILE_H + 40;
-    // on a phone, crop the outer plots a little so the rooms stay legible
-    const k = Math.min(size.w / (maxX - minX), (size.h - 140) / (maxY - minY)) * (size.w < 600 ? 1.3 : 1);
-    return { k: Math.max(0.22, Math.min(1.25, k * 0.94)), cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
-  }, [rooms, size]);
-
-  const flyTo = useCallback((target: Cam, ms = 700) => {
-    if (anim.current) cancelAnimationFrame(anim.current);
-    if (reduceMotion()) {
-      setCam(target);
-      return;
+    setMounted(true);
+    setTouch(window.matchMedia("(pointer: coarse)").matches);
+    setReduce(reduceMotion());
+    const a = localStorage.getItem("vt_avatar");
+    setAvatar(safeAvatar(a));
+    setName(localStorage.getItem("vt_name") || viewer?.displayName || viewer?.username || null);
+    // /?demo: a judge link that skips the intro and shows the world at its best
+    const isDemo = !preview && !initialSlug && new URLSearchParams(window.location.search).has("demo");
+    setDemo(isDemo);
+    // first visit: the landing page flies a newcomer in by airship; a signed-in member who never
+    // saw the intro picks a character and watches the film. /?landing shows the landing any time.
+    const wantsLanding = new URLSearchParams(window.location.search).has("landing");
+    if (!decided.current && !preview && !initialSlug && (wantsLanding || (!isDemo && !viewer && !localStorage.getItem("vt_intro_done")))) {
+      setLandingOn(true);
+    } else if (!decided.current && !isDemo && !localStorage.getItem("vt_intro_done") && !preview && !initialSlug) {
+      setPicking(true);
+      setFirstVisit(true);
     }
-    const from = { ...camRef.current };
-    const t0 = performance.now();
-    const step = (t: number) => {
-      const p = Math.min(1, (t - t0) / ms);
-      const e = ease(p);
-      setCam({ x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, k: from.k + (target.k - from.k) * e });
-      if (p < 1) anim.current = requestAnimationFrame(step);
-    };
-    anim.current = requestAnimationFrame(step);
+    decided.current = true;
+    if (startRoomId) setFocus(startRoomId);
+    const tm = localStorage.getItem("vt_time") as TimeMode | null;
+    const wm = localStorage.getItem("vt_weather") as WeatherMode | null;
+    if (isDemo) {
+      // night and clear for this visit only; the visitor's own sky settings are left alone
+      setTimeMode("night");
+      setWeather("clear");
+    } else {
+      if (tm && TIME_MODES.some((t) => t.id === tm)) setTimeMode(tm);
+      if (wm === "clear" || wm === "rain" || wm === "live") setWeather(wm);
+    }
+    setVisits(loadVisits());
+    // dev only: fire world moments from the console while testing
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __fx: typeof fx }).__fx = fx;
+  }, [viewer, preview, initialSlug, startRoomId]);
+
+  // the live sky needs to know the time; a quiet hour brings rain for part of each half hour
+  useEffect(() => {
+    const t = setInterval(() => setClock(new Date()), 30000);
+    return () => clearInterval(t);
+  }, []);
+  // opening hours, rechecked with the clock
+  const hours = useMemo(() => {
+    const m = new Map<string, OpenStatus>();
+    for (const r of rooms) {
+      const st = openStatus(r.profile.hours, clock);
+      if (st) m.set(r.id, st);
+    }
+    return m;
+  }, [rooms, clock]);
+  const openMap = useMemo(() => Object.fromEntries([...hours].map(([id, st]) => [id, st.open])), [hours]);
+  const rain = weather === "rain" ? 1 : weather === "clear" ? 0 : quiet && clock.getMinutes() % 30 < 10 ? 0.75 : 0;
+  const setSky = (t: TimeMode) => {
+    setTimeMode(t);
+    localStorage.setItem("vt_time", t);
+    fx.emit({ type: "did", what: "sky" });
+    sound.play("select", 0.4);
+  };
+  const setWeatherMode = (w: WeatherMode) => {
+    setWeather(w);
+    localStorage.setItem("vt_weather", w);
+    fx.emit({ type: "did", what: "sky" });
+    sound.play("select", 0.4);
+  };
+
+  useEffect(() => {
+    if (!stampFlash) return;
+    const t = setTimeout(() => setStampFlash(null), 2800);
+    return () => clearTimeout(t);
+  }, [stampFlash]);
+
+  const onReady = useCallback(() => setLoaded(true), []);
+  // never leave the veil up if a model fails to load
+  useEffect(() => {
+    const t = setTimeout(() => setLoaded(true), 15000);
+    return () => clearTimeout(t);
   }, []);
 
-  const roomZoom = useCallback(() => Math.min(3, Math.max(1.6, Math.min(size.w / 340, size.h / 300))), [size]);
+  /* ---------- watching the agent build ---------- */
+  useEffect(() => {
+    if (!preview?.live) return;
+    let current = preview.versionId;
+    let stop = false;
+    const tick = async () => {
+      if (document.hidden) return;
+      const r = await fetch("/api/studio/status").catch(() => null);
+      if (!r?.ok || stop) return;
+      const j = (await r.json()) as { versions: { id: string; roomId: string; spec: PublicRoom["spec"]; profile: PublicRoom["profile"]; hasImage: boolean }[] };
+      const v = j.versions?.[0];
+      if (!v || v.id === current || v.roomId !== preview.roomId) return;
+      current = v.id;
+      setRooms((rs) => rs.map((x) => (x.id === v.roomId ? { ...x, versionId: v.id, spec: v.spec ?? x.spec, profile: v.profile, hasImage: v.hasImage } : x)));
+      setBuilds((b) => ({ ...b, [v.roomId]: (b[v.roomId] ?? 0) + 1 }));
+      setLiveNote("Your agent saved a new draft. Building it now.");
+      sound.play("grow", 0.5);
+      window.history.replaceState({}, "", `/preview/${v.id}`);
+      setTimeout(() => !stop && setLiveNote(null), 4500);
+    };
+    const t = setInterval(tick, 3000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [preview]);
 
-  const enterRoom = useCallback(
-    (id: string, opts: { instant?: boolean } = {}) => {
-      const r = byId.get(id);
-      if (!r) return;
-      const [x, y] = tileCenter(r.gx, r.gy);
-      const lift = towerLift(r.net);
-      const k = roomZoom();
-      // on phones the room card sits at the bottom, so frame the room higher up
-      const target = { x, y: y - 26 - lift + (size.w < 720 ? 120 / k : 0), k };
-      if (opts.instant) setCam(target);
-      else flyTo(target);
-      setFocus(id);
-      if (lastRoom.current && lastRoom.current !== id && !preview) {
-        fetch("/api/visit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: lastRoom.current, to: id }) }).catch(() => {});
+  /* ---------- islands approved while you watch ---------- */
+  const liveRoom = useCallback(
+    async (id: string, kind: "raise" | "rebuild") => {
+      const r = await fetch(`/api/rooms/public?id=${encodeURIComponent(id)}`).catch(() => null);
+      if (!r?.ok) return;
+      const { room } = (await r.json()) as { room: PublicRoom };
+      const isNew = !roomsRef.current.some((x) => x.id === room.id);
+      setRooms((rs) => (rs.some((x) => x.id === room.id) ? rs.map((x) => (x.id === room.id ? room : x)) : [...rs, room]));
+      const raise = kind === "raise" || isNew;
+      if (raise) setRising((m) => ({ ...m, [room.id]: true }));
+      bumpBuild(room.id);
+      setCeremony({ id: room.id, kind: raise ? "raise" : "rebuild", key: Date.now() });
+      sound.play(raise ? "grow" : "chime", 0.5);
+      if (raise && !reduce) {
+        // fireworks once it has risen and built itself
+        setTimeout(() => fx.emit({ type: "firework", roomId: room.id }), 5200);
+        setTimeout(() => fx.emit({ type: "firework", roomId: room.id }), 6100);
+        setTimeout(() => fx.emit({ type: "petals", roomId: room.id }), 5600);
       }
-      lastRoom.current = id;
     },
-    [byId, flyTo, roomZoom, preview, size.w],
+    [bumpBuild, reduce],
+  );
+  const liveRoomRef = useRef(liveRoom);
+  liveRoomRef.current = liveRoom;
+  useEffect(() => {
+    if (!ceremony) return;
+    const t = setTimeout(() => setCeremony(null), 14000);
+    return () => clearTimeout(t);
+  }, [ceremony]);
+  // dev only: replay a raising ceremony for an island already on the map
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    (window as unknown as { __ceremony: (id: string) => void }).__ceremony = (id: string) => {
+      setRooms((rs) => rs.filter((x) => x.id !== id));
+      setTimeout(() => liveRoomRef.current(id, "raise"), 300);
+    };
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    const load = () =>
+      fetch("/api/weather")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => !stop && j?.weather && setWeatherMap(j.weather))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 15 * 60_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  const loadQuests = useCallback(() => {
+    if (preview) return;
+    fetch("/api/quests")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.quests && setQuests(j.quests))
+      .catch(() => {});
+  }, [preview]);
+  const loadQuestsRef = useRef(loadQuests);
+  loadQuestsRef.current = loadQuests;
+  useEffect(() => {
+    loadQuests();
+    const t = setInterval(loadQuests, 60_000);
+    return () => clearInterval(t);
+  }, [loadQuests]);
+
+  /* ---------- courier quests ---------- */
+  const pickUp = useCallback((q: WorldQuest) => {
+    setCarrying(q);
+    sound.play("toss", 0.6);
+    fx.emit({ type: "did", what: "pickup" });
+  }, []);
+  const putBack = useCallback(() => {
+    setCarrying(null);
+    sound.play("cloth", 0.5);
+  }, []);
+  const deliver = useCallback(
+    async (toRoomId: string) => {
+      if (!carrying || delivering) return;
+      setDelivering(true);
+      const res = await fetch("/api/quests/deliver", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ questId: carrying.id, toRoomId, name: name ?? "A visitor", visitor: visitorId() }),
+      }).catch(() => null);
+      setDelivering(false);
+      const j = res ? await res.json().catch(() => ({})) : {};
+      if (!res?.ok) {
+        setToast(j.error ?? "That did not go through. Try again.");
+        sound.play("error", 0.4);
+        return;
+      }
+      // the introduction flies back to the owner who asked, as a paper plane
+      const p = api.current?.player();
+      fx.emit({ type: "plane", roomId: carrying.roomId, from: p ? [p.x, p.z] : null, mine: true });
+      fx.emit({ type: "petals", roomId: toRoomId });
+      fx.emit({ type: "did", what: "deliver" });
+      sound.play("arrive", 0.5);
+      setToast(`Delivered. ${j.from} and ${j.to} both have an introduction in their guestbook.`);
+      const n = Number(localStorage.getItem("vt_deliveries") ?? 0) + 1;
+      localStorage.setItem("vt_deliveries", String(n));
+      setCarrying(null);
+      loadQuests();
+    },
+    [carrying, delivering, name, loadQuests],
   );
 
-  const leaveRoom = useCallback(() => {
-    setFocus(null);
-    setProfile(null);
-    const f = fitK();
-    flyTo({ x: f.cx, y: f.cy, k: f.k });
-  }, [fitK, flyTo]);
+  /* ---------- the field guide ---------- */
+  const guideStartRef = useRef(() => {});
+  guideStartRef.current = () => {
+    if (guide.state && !guide.state.started) guide.start();
+  };
+  // returning visitors who never met Wick: once they have landed
+  useEffect(() => {
+    if (!loaded || !guide.state || guide.state.started || picking || firstVisit || preview || demo || landingOn || boarded) return;
+    const t = setTimeout(() => guideStartRef.current(), 11000);
+    return () => clearTimeout(t);
+  }, [loaded, guide.state, picking, firstVisit, preview, demo, landingOn, boarded]);
+  useEffect(() => void (passport && fx.emit({ type: "did", what: "passport" })), [passport]);
+  useEffect(() => void (photo && fx.emit({ type: "did", what: "photo" })), [photo]);
+  useEffect(() => void (firstPerson && fx.emit({ type: "did", what: "firstperson" })), [firstPerson]);
+  // first-time explanations, as things happen
+  const guideSay = guide.say;
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (cinemaRef.current) return;
+      if (atmo.night > 0.7) guideSay("night");
+      else if (atmo.rain > 0.5) guideSay("rain");
+    }, 3000);
+    return () => clearInterval(t);
+  }, [guideSay]);
+  useEffect(() => {
+    if (!focus || cinema) return;
+    if (weatherMap[focus]) guideSay("weather");
+    else if (hours.get(focus)) guideSay("hours");
+  }, [focus, weatherMap, hours, cinema, guideSay]);
+  useEffect(() => {
+    if (ceremony?.kind === "raise") guideSay("raise");
+  }, [ceremony, guideSay]);
+  // a real agent at work somewhere on the map (not the landing's replay)
+  useEffect(() => {
+    if (!landingOn && Object.values(agents).some((a) => a.who !== "An agent" && Date.now() - a.at < 60_000)) guideSay("agent");
+  }, [agents, landingOn, guideSay]);
+  // builders who finished pack up; forget them a little after
+  useEffect(() => {
+    const t = setInterval(() => setAgents((m) => {
+      const keep = Object.entries(m).filter(([, a]) => Date.now() - a.at < 90_000);
+      return keep.length === Object.keys(m).length ? m : Object.fromEntries(keep);
+    }), 15000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (!loaded || cinema) return;
+    if (!rooms.some((r) => r.beacon)) return;
+    const t = setTimeout(() => guideSay("beacon"), 40000);
+    return () => clearTimeout(t);
+  }, [loaded, cinema, rooms, guideSay]);
 
+  /* ---------- the landing page: a tour by airship, then boarding ---------- */
+  const router = useRouter();
+  // out at sea, three islands (the most raised first), then the plaza
+  const landingStops = useMemo((): LandingStop[] | null => {
+    if (!landingOn) return null;
+    const picks = [...rooms].sort((a, b) => b.net - a.net || a.gy - b.gy).slice(0, 3);
+    return [{ kind: "sea" }, ...picks.map((r): LandingStop => ({ kind: "room", roomId: r.id })), { kind: "plaza" }];
+    // the route is fixed once the tour starts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landingOn]);
+  useEffect(() => {
+    landing.on = landingOn;
+    if (landingOn) {
+      landing.board = false;
+      landing.p = 0;
+    }
+  }, [landingOn]);
+  const seenStop = useRef(new Set<number>());
+  const onLandingStop = useCallback(
+    (i: number) => {
+      const s = landingStops?.[i];
+      if (!s || s.kind !== "room" || seenStop.current.has(i)) return;
+      seenStop.current.add(i);
+      const id = s.roomId;
+      if (i === 2) {
+        // the agent stop: a builder bot rebuilds this island, piece by piece
+        setAgents((m) => ({ ...m, [id]: { who: "An agent", doing: "building this island", at: Date.now() - 45_000, key: (m[id]?.key ?? 0) + 1 } }));
+        setTimeout(() => bumpBuild(id), 900);
+      } else if (i === 3) {
+        // the tribe stop: a vote and a note arrive
+        setTimeout(() => fx.emit({ type: "petals", roomId: id }), 500);
+        setTimeout(() => fx.emit({ type: "plane", roomId: id, from: null, mine: false }), 1400);
+      } else if (i === 1 && !reduce) setTimeout(() => fx.emit({ type: "firework", roomId: id }), 700);
+    },
+    [landingStops, bumpBuild, reduce],
+  );
+  const onBoard = useCallback(
+    (b: Boarding) => {
+      localStorage.setItem("vt_avatar", b.avatar);
+      localStorage.setItem("vt_name", b.name);
+      localStorage.setItem("vt_intro_done", "1");
+      setName(b.name);
+      landing.board = true;
+      setBoarded(true);
+      // the landing fades as the airship sets down, then the world is theirs
+      setTimeout(() => setLandingOn(false), 900);
+      setTimeout(() => {
+        setBoarded(false);
+        if (b.joined) {
+          setToast("Welcome aboard. Your account is ready: open Your room and connect your AI agent to build your island.");
+          router.refresh();
+        }
+      }, 6200);
+      setTimeout(() => guideStartRef.current(), 8000);
+    },
+    [router],
+  );
+
+  /* ---------- onboarding film ---------- */
+  const startFilm = useCallback(() => {
+    setProfile(null);
+    setFocus(null);
+    setTour(null);
+    setFirstPerson(false);
+    setSettings(false);
+    setShot(null);
+    setCinemaKey((k) => k + 1);
+  }, []);
+  const endFilm = useCallback(() => {
+    localStorage.setItem("vt_intro_done", "1");
+    setCinemaKey(0);
+    setShot(null);
+    setTimeout(() => guideStartRef.current(), 1800);
+  }, []);
+
+  /* ---------- profile ---------- */
   const openProfile = useCallback(
     (slug: string) => {
       setProfile(slug);
+      sound.play("open", 0.7);
+      fx.emit({ type: "did", what: "profile" });
+      setPostcard(api.current?.snapshot() ?? null);
       if (!preview) window.history.pushState({ slug }, "", `/p/${slug}`);
     },
     [preview],
   );
-
   const closeProfile = useCallback(() => {
     setProfile(null);
+    sound.play("close", 0.6);
     if (!preview) window.history.replaceState({}, "", "/");
   }, [preview]);
 
-  /* ---------- first frame ---------- */
+  // a postcard for a profile opened straight from a shared link, once the scene has drawn
   useEffect(() => {
-    if (!size.w) return;
-    if (ready) return;
-    const f = fitK();
-    const start = initialSlug ? bySlug.get(initialSlug) : preview ? byId.get(preview.roomId) : null;
-    if (start) {
-      enterRoom(start.id, { instant: true });
-      if (initialSlug) setProfile(initialSlug);
-    } else {
-      setCam({ x: f.cx, y: f.cy, k: f.k });
-    }
-    setReady(true);
-  }, [size, ready, fitK, initialSlug, bySlug, byId, preview, enterRoom]);
+    if (!loaded || !profile || postcard) return;
+    const t = setTimeout(() => setPostcard(api.current?.snapshot() ?? null), 1400);
+    return () => clearTimeout(t);
+  }, [loaded, profile, postcard]);
 
   useEffect(() => {
     const onPop = () => {
@@ -165,188 +511,330 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
       if (m) {
         const r = bySlug.get(m[1]);
         if (r) {
-          enterRoom(r.id);
+          api.current?.focusRoom(r.id);
+          setFocus(r.id);
           setProfile(r.slug);
         }
       } else setProfile(null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [bySlug, enterRoom]);
+  }, [bySlug]);
 
-  /* ---------- presence ---------- */
+  /* ---------- trails: which room people walk to next ---------- */
+  const recordVisit = useCallback(
+    (id: string) => {
+      if (lastRoom.current && lastRoom.current !== id && !preview) {
+        fetch("/api/visit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: lastRoom.current, to: id }) }).catch(() => {});
+        const a = lastRoom.current;
+        setTrailList((ts) => (ts.some((t) => t.a === a && t.b === id) ? ts.map((t) => (t.a === a && t.b === id ? { ...t, count: t.count + 1 } : t)) : [...ts, { a, b: id, count: 1 }]));
+      }
+      lastRoom.current = id;
+    },
+    [preview],
+  );
+
+  const selectRoom = useCallback(
+    (id: string) => {
+      setFocus(id);
+      recordVisit(id);
+    },
+    [recordVisit],
+  );
+
+  const enterRoom = useCallback(
+    (id: string | null) => {
+      setStandingIn(id);
+      if (id && !cinemaRef.current) fx.emit({ type: "did", what: "island" });
+      if (id) {
+        setFocus(id);
+        recordVisit(id);
+        sound.play("glass", 0.25);
+        if (preview || cinemaRef.current) return;
+        // a new island: stamp the passport
+        const v = loadVisits();
+        if (!v[id]) {
+          v[id] = new Date().toISOString();
+          saveVisits(v);
+          setVisits(v);
+          setStampFlash({ id, date: v[id], key: Date.now() });
+          setTimeout(() => sound.play("stamp", 0.9), 260);
+        }
+      }
+    },
+    [recordVisit, preview],
+  );
+
+  const flyTo = useCallback(
+    (id: string) => {
+      api.current?.focusRoom(id, { walk: true });
+      selectRoom(id);
+    },
+    [selectRoom],
+  );
+
+  const toOverview = useCallback(() => {
+    setFocus(null);
+    setProfile(null);
+    setTour(null);
+    api.current?.overview();
+  }, []);
+
+  /* ---------- presence: where everyone stands ---------- */
+  const avatarRef = useRef(avatar);
+  avatarRef.current = avatar;
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  const cursor = useRef<number | null>(null);
+  const emoteQueue = useRef<Emote | null>(null);
+  const beatRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (preview) return;
     let stop = false;
+    const me = visitorId().slice(0, 8);
     const beat = async () => {
+      if (document.hidden) return;
       try {
+        const p = api.current?.player();
+        const emote = emoteQueue.current;
+        emoteQueue.current = null;
         const res = await fetch("/api/presence", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ visitor: visitorId(), room: focus }),
+          body: JSON.stringify({ visitor: visitorId(), room: focusRef.current, x: p?.x, z: p?.z, avatar: avatarRef.current, name: nameRef.current, after: cursor.current ?? undefined, emote }),
         });
         const j = await res.json();
-        if (!stop) setOnline(j.online);
+        if (stop) return;
+        setOnline(j.online);
+        setOthers(Array.isArray(j.others) ? j.others.filter((o: Other) => typeof o.x === "number") : []);
+        setQuiet(Boolean(j.quiet));
+        // shared moments from everyone else on the map
+        for (const e of Array.isArray(j.events) ? j.events : []) {
+          if (e.actor && e.actor === me) continue;
+          if (e.kind === "vote" && e.roomId) fx.emit({ type: "petals", roomId: e.roomId });
+          if (e.kind === "launch" && e.roomId) fx.emit({ type: "firework", roomId: e.roomId });
+          if (e.kind === "note" && e.roomId) fx.emit({ type: "plane", roomId: e.roomId, from: typeof e.data?.x === "number" && typeof e.data?.z === "number" ? [e.data.x, e.data.z] : null, mine: false });
+          if (e.kind === "emote" && e.actor && typeof e.data?.emote === "string") fx.emit({ type: "emote", actor: e.actor, emote: e.data.emote });
+          if ((e.kind === "raise" || e.kind === "rebuild") && e.roomId) liveRoomRef.current(e.roomId, e.kind);
+          if (e.kind === "agent" && e.roomId) {
+            const id: string = e.roomId;
+            const who = typeof e.data?.who === "string" ? e.data.who : null;
+            const doing = typeof e.data?.doing === "string" ? e.data.doing.slice(0, 40) : "working";
+            setAgents((m) => ({ ...m, [id]: { who, doing, at: Date.now(), key: (m[id]?.key ?? 0) + 1 } }));
+          }
+          if (e.kind === "delivery" && e.roomId) {
+            fx.emit({ type: "petals", roomId: e.roomId });
+            loadQuestsRef.current();
+          }
+        }
+        if (typeof j.cursor === "number") cursor.current = Math.max(cursor.current ?? 0, j.cursor);
       } catch {}
     };
+    beatRef.current = beat;
     beat();
-    const t = setInterval(beat, 20000);
+    const t = setInterval(beat, 2500);
     return () => {
       stop = true;
       clearInterval(t);
     };
-  }, [focus, preview]);
+  }, [preview]);
+
+  const sendEmote = useCallback((e: Emote) => {
+    emoteQueue.current = e;
+    beatRef.current();
+    fx.emit({ type: "did", what: "emote" });
+  }, []);
+
+  async function sendNote(roomId: string, n: string, text: string): Promise<string | null> {
+    const p = api.current?.player();
+    const res = await fetch("/api/guestbook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ roomId, name: n, text, x: p?.x, z: p?.z, visitor: visitorId() }),
+    }).catch(() => null);
+    const j = res ? await res.json().catch(() => ({})) : {};
+    if (!res || !res.ok) return j.error ?? "The note did not send. Check your connection and try again.";
+    setNoteFor(null);
+    fx.emit({ type: "plane", roomId, from: p ? [p.x, p.z] : null, mine: true });
+    fx.emit({ type: "did", what: "note" });
+    const r = byId.get(roomId);
+    setToast(`Your note is flying to ${r ? `${r.profile.name}’s` : "their"} mailbox.`);
+    return null;
+  }
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest("input, textarea");
+      const typing = (e.target as HTMLElement)?.closest?.("input, textarea");
+      if (cinema) {
+        if (e.key === "Escape" || e.key === "Enter") endFilm();
+        return;
+      }
+      if (photo) return;
       if (e.key === "Escape") {
-        if (searchOpen) setSearchOpen(false);
+        if (noteFor) setNoteFor(null);
+        else if (passport) setPassport(false);
+        else if (emoteOpen) setEmoteOpen(false);
+        else if (settings) setSettings(false);
+        else if (searchOpen) setSearchOpen(false);
+        else if (picking && !firstVisit) setPicking(false);
         else if (profile) closeProfile();
         else if (tour) setTour(null);
-        else if (focus) leaveRoom();
+        else if (lantern) setLantern(null);
+        else if (focus) toOverview();
       }
-      if (typing) return;
+      if (typing || picking || noteFor) return;
+      if ((e.key === "p" || e.key === "P") && !profile && !e.metaKey && !e.ctrlKey) {
+        setPassport((v) => !v);
+        setSettings(false);
+      }
+      if ((e.key === "c" || e.key === "C") && !profile && !passport && !e.metaKey && !e.ctrlKey) {
+        setPhoto(true);
+        setSettings(false);
+        setFirstPerson(false);
+        sound.play("latch", 0.5);
+      }
       if (e.key === "/" || (e.key === "k" && (e.metaKey || e.ctrlKey))) {
         e.preventDefault();
         setSearchOpen(true);
       }
-      if (e.key === "+" || e.key === "=") zoomBy(1.25);
-      if (e.key === "-") zoomBy(0.8);
+      if (e.key === "m" && !profile) {
+        setFirstPerson(false);
+        toOverview();
+      }
+      if ((e.key === "v" || e.key === "V") && !profile && !searchOpen) {
+        setFirstPerson((f) => !f);
+        sound.play("select", 0.4);
+      }
+      if (e.key === "+" || e.key === "=") api.current?.zoom(1.25);
+      if (e.key === "-") api.current?.zoom(0.8);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
   /* ---------- guided tour ---------- */
-  const tourOrder = useMemo(() => {
-    return [...rooms].sort((a, b) => Math.atan2(a.gy - 0.5, a.gx - 0.5) - Math.atan2(b.gy - 0.5, b.gx - 0.5));
-  }, [rooms]);
+  const tourOrder = useMemo(() => [...rooms].sort((a, b) => Math.atan2(a.gy - 0.5, a.gx - 0.5) - Math.atan2(b.gy - 0.5, b.gx - 0.5)), [rooms]);
   useEffect(() => {
     if (!tour) return;
     const r = tourOrder[tour.i % tourOrder.length];
-    enterRoom(r.id);
+    api.current?.focusRoom(r.id, { walk: true });
+    setFocus(r.id);
     const t = setTimeout(() => {
       if (tour.i + 1 >= tourOrder.length) {
         setTour(null);
-        leaveRoom();
+        toOverview();
       } else setTour({ i: tour.i + 1 });
-    }, 4200);
+    }, 5200);
     return () => clearTimeout(t);
-  }, [tour, tourOrder, enterRoom, leaveRoom]);
+  }, [tour, tourOrder, toOverview]);
 
-  /* ---------- pan & zoom ---------- */
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ moved: number; pinch?: number; startK?: number; downRoom?: string | null }>({ moved: 0 });
-
-  function zoomAt(sx: number, sy: number, factor: number) {
-    if (anim.current) cancelAnimationFrame(anim.current);
-    setCam((c) => {
-      const k = Math.max(0.2, Math.min(4, c.k * factor));
-      const wx = (sx - size.w / 2) / c.k + c.x;
-      const wy = (sy - size.h / 2) / c.k + c.y;
-      return { k, x: wx - (sx - size.w / 2) / k, y: wy - (sy - size.h / 2) / k };
-    });
-  }
-  function zoomBy(f: number) {
-    zoomAt(size.w / 2, size.h / 2, f);
-  }
-
+  /* ---------- judge demo: a scripted minute of the world's moments, then the tour ---------- */
+  const demoRan = useRef(false);
   useEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  });
+    if (!demo || !loaded || !rooms.length || demoRan.current) return;
+    demoRan.current = true;
+    const pickRoom = (i: number) => rooms[i % rooms.length].id;
+    const lit = rooms.filter((r) => r.beacon);
+    const steps: [number, () => void][] = [
+      [600, () => setToast("Demo: night sky, a few live moments, then a tour of every island.")],
+      // the whale takes about 12 s to surface, so it goes first and the rest play while it rises
+      [700, () => fx.emit({ type: "whale" })],
+      [2400, () => fx.emit({ type: "firework", roomId: lit[0]?.id ?? pickRoom(0) })],
+      [3400, () => fx.emit({ type: "firework", roomId: lit[1]?.id ?? pickRoom(3) })],
+      [5000, () => fx.emit({ type: "petals", roomId: pickRoom(1) })],
+      [7000, () => fx.emit({ type: "plane", roomId: pickRoom(2), from: null, mine: false })],
+      [26000, () => setTour({ i: 0 })],
+    ];
+    steps.forEach(([ms, fn]) => setTimeout(fn, ms));
+  }, [demo, loaded, rooms]);
+  useEffect(
+    () =>
+      fx.on((e) => {
+        if (e.type === "whale-seen") setToast("A cloud whale is passing below the islands.");
+      }),
+    [],
+  );
 
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (anim.current) cancelAnimationFrame(anim.current);
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.current.size === 1) {
-      const roomEl = (e.target as Element).closest("[data-room]");
-      gesture.current = { moved: 0, downRoom: roomEl?.getAttribute("data-room") ?? null };
-      if (gesture.current.downRoom) setPressed(gesture.current.downRoom);
+  /* ---------- field guide: "Show me" ---------- */
+  function showGuide(id: StepId) {
+    const here = focus ? byId.get(focus) : null;
+    const unvisited = rooms.find((r) => !visits[r.id]) ?? rooms[0];
+    const some = here ?? unvisited;
+    setProfile(null);
+    switch (id) {
+      case "island":
+        if (unvisited) flyTo(unvisited.id);
+        break;
+      case "profile":
+      case "vote":
+        if (some) openProfile(some.slug);
+        break;
+      case "note":
+        if (some) setNoteFor(some.id);
+        break;
+      case "emote":
+        setEmoteOpen(true);
+        break;
+      case "lantern":
+        setSearchOpen(true);
+        break;
+      case "courier": {
+        const q = quests[0];
+        if (q) flyTo(q.roomId);
+        else setToast("No parcels are waiting right now. Owners post asks from their studio, so check back soon, or skip this one.");
+        break;
+      }
+      case "passport":
+        setPassport(true);
+        break;
+      case "photo":
+        setPhoto(true);
+        break;
+      case "firstperson":
+        setFirstPerson(true);
+        break;
+      case "sky":
+        setSettings(true);
+        break;
+      case "ownroom":
+        guide.mark("ownroom");
+        window.location.href = "/studio";
+        break;
     }
-    if (pointers.current.size === 2) {
-      const [a, b] = [...pointers.current.values()];
-      gesture.current.pinch = Math.hypot(a.x - b.x, a.y - b.y);
-      gesture.current.startK = camRef.current.k;
-    }
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    const prev = pointers.current.get(e.pointerId);
-    if (!prev) return;
-    const cur = { x: e.clientX, y: e.clientY };
-    pointers.current.set(e.pointerId, cur);
-    if (pointers.current.size === 2 && gesture.current.pinch) {
-      const [a, b] = [...pointers.current.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      const rect = svgRef.current!.getBoundingClientRect();
-      const mx = (a.x + b.x) / 2 - rect.left;
-      const my = (a.y + b.y) / 2 - rect.top;
-      const targetK = Math.max(0.3, Math.min(4, (gesture.current.startK ?? 1) * (d / gesture.current.pinch)));
-      zoomAt(mx, my, targetK / camRef.current.k);
-      gesture.current.moved += 10;
-      return;
-    }
-    const dx = cur.x - prev.x;
-    const dy = cur.y - prev.y;
-    gesture.current.moved += Math.abs(dx) + Math.abs(dy);
-    if (gesture.current.moved > 6) setPressed(null);
-    setCam((c) => ({ ...c, x: c.x - dx / c.k, y: c.y - dy / c.k }));
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId);
-    if (pointers.current.size < 2) gesture.current.pinch = undefined;
-    const g = gesture.current;
-    setPressed(null);
-    if (pointers.current.size > 0 || g.moved > 6) return;
-    const target = e.target as Element;
-    const plot = target.closest("[data-plot]");
-    if (plot) {
-      window.location.href = "/studio";
-      return;
-    }
-    const roomId = g.downRoom;
-    if (!roomId) return;
-    if (tour) setTour(null);
-    if (focus === roomId && target.closest(".mainframe")) {
-      const r = byId.get(roomId);
-      if (r) openProfile(r.slug);
-      return;
-    }
-    if (focus !== roomId) enterRoom(roomId);
-  };
+  }
 
   /* ---------- votes ---------- */
   async function vote(roomId: string, value: -1 | 1) {
     if (!viewer) {
       setToast("Sign in as a member to vote.");
+      sound.play("error", 0.5);
       return;
     }
     const cur = votes[roomId] ?? 0;
     const next = cur === value ? 0 : value;
-    const res = await fetch("/api/votes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ roomId, value: next }) });
+    const res = await fetch("/api/votes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ roomId, value: next, visitor: visitorId() }) });
     const j = await res.json();
     if (!res.ok) {
       setToast(j.error ?? "Your vote did not count. Try again.");
+      sound.play("error", 0.5);
       return;
     }
+    sound.play(next === 0 ? "unvote" : "vote", 0.7);
+    if (next === 1) fx.emit({ type: "did", what: "vote" });
+    if (next === 1) fx.emit({ type: "petals", roomId });
     setVotes((v) => ({ ...v, [roomId]: next }));
     const before = byId.get(roomId);
     setRooms((rs) => rs.map((r) => (r.id === roomId ? { ...r, net: j.net } : r)));
     if (before) {
-      const tilesBefore = towerTiles(before.net);
-      const tilesAfter = towerTiles(j.net);
-      if (tilesAfter > tilesBefore) setToast(`${j.net} net votes, ${tilesAfter} tiles high. ${before.profile.name} just grew.`);
-      else if (tilesAfter < tilesBefore) setToast(`${j.net} net votes. ${before.profile.name} is ${tilesAfter} ${tilesAfter === 1 ? "tile" : "tiles"} high again.`);
+      const tb = tiles(before.net);
+      const ta = tiles(j.net);
+      if (ta > tb) {
+        setToast(`${j.net} net votes. ${before.profile.name}'s island rose to ${ta} tiers.`);
+        sound.play("grow", 0.6);
+      } else if (ta < tb) setToast(`${j.net} net votes. ${before.profile.name} sank to ${ta} ${ta === 1 ? "tier" : "tiers"}.`);
     }
   }
 
@@ -356,221 +844,161 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     return () => clearTimeout(t);
   }, [toast]);
 
-  /* ---------- derived scene ---------- */
-  const occupied = useMemo(() => {
-    const s = new Set(PLAZA_CELLS);
-    rooms.forEach((r) => s.add(`${r.gx},${r.gy}`));
-    return s;
-  }, [rooms]);
-  const plots = useMemo(() => {
-    const out = new Map<string, [number, number]>();
-    for (const k of occupied) {
-      const [x, y] = k.split(",").map(Number);
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nk = `${x + dx},${y + dy}`;
-        if (!occupied.has(nk)) out.set(nk, [x + dx, y + dy]);
-      }
+  function pick(a: string, n: string) {
+    localStorage.setItem("vt_avatar", a);
+    if (n.trim()) localStorage.setItem("vt_name", n.trim().slice(0, 24));
+    else localStorage.removeItem("vt_name");
+    setAvatar(a);
+    setName(n.trim() || null);
+    setPicking(false);
+    sound.unlock();
+    sound.play("confirm", 0.6);
+    if (firstVisit) {
+      setFirstVisit(false);
+      startFilm();
     }
-    return [...out.values()];
-  }, [occupied]);
-
-  const scene = useMemo(() => {
-    type Item = { d: number; key: string; kind: "room" | "plaza" | "plot"; room?: PublicRoom; cell?: [number, number] };
-    const items: Item[] = rooms.map((r) => ({ d: r.gx + r.gy + 0.001 * r.gx, key: r.id, kind: "room" as const, room: r }));
-    items.push({ d: 1, key: "plaza", kind: "plaza" });
-    return items.sort((a, b) => a.d - b.d);
-  }, [rooms]);
-
-  const trailPaths = useMemo(() => {
-    return trails
-      .map((t) => {
-        const a = byId.get(t.a);
-        const b = byId.get(t.b);
-        if (!a || !b) return null;
-        const [ax, ay] = tileCenter(a.gx, a.gy);
-        const [bx, by] = tileCenter(b.gx, b.gy);
-        const mx = (ax + bx) / 2;
-        const my = (ay + by) / 2 - Math.hypot(ax - bx, ay - by) * 0.18;
-        return { id: `${t.a}-${t.b}`, d: `M${ax},${ay} Q${mx},${my} ${bx},${by}`, count: t.count };
-      })
-      .filter(Boolean) as { id: string; d: string; count: number }[];
-  }, [trails, byId]);
-
-  const walkerCount = Math.max(4, Math.min(14, (online ?? 1) + 3));
-  const walkers = useMemo(() => {
-    // wanderers circle the plaza and stroll the busiest trails
-    const routes = [
-      `M${P(1.2, 1.2)[0]},${P(1.2, 1.2)[1]} L${P(6.8, 1.2)[0]},${P(6.8, 1.2)[1]} L${P(6.8, 6.8)[0]},${P(6.8, 6.8)[1]} L${P(1.2, 6.8)[0]},${P(1.2, 6.8)[1]} Z`,
-      ...trailPaths.sort((a, b) => b.count - a.count).map((t) => t.d),
-    ];
-    return Array.from({ length: walkerCount }, (_, i) => ({ id: i, d: routes[i % routes.length], dur: 18 + ((i * 7) % 13), delay: -i * 3.1 }));
-  }, [walkerCount, trailPaths]);
+  }
 
   const focusRoom = focus ? byId.get(focus) : null;
   const profileRoom = profile ? bySlug.get(profile) : null;
+  const nearRoom = near ? byId.get(near) : null;
   const beacons = rooms.filter((r) => r.beacon);
-  const transform = `translate(${size.w / 2},${size.h / 2}) scale(${cam.k}) translate(${-cam.x},${-cam.y})`;
 
   return (
-    <div className={`world${focus ? " is-focused" : ""}${profile ? " has-profile" : ""}`} data-ready={ready}>
-      <svg
-        ref={svgRef}
-        className="world-svg"
-        width={size.w}
-        height={size.h}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        role="application"
-        aria-label="Vibe Tribe world map. Drag to pan, scroll or pinch to zoom."
-      >
-        <SketchDefs />
-        <defs>
-          <linearGradient id="beam" x1="0" y1="1" x2="0" y2="0">
-            <stop offset="0" stopColor="#F4B860" stopOpacity="0.55" />
-            <stop offset="0.6" stopColor="#F4B860" stopOpacity="0.12" />
-            <stop offset="1" stopColor="#F4B860" stopOpacity="0" />
-          </linearGradient>
-          <pattern id="grain" width="180" height="180" patternUnits="userSpaceOnUse">
-            <filter id="noise">
-              <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" />
-              <feColorMatrix values="0 0 0 0 0.93  0 0 0 0 0.9  0 0 0 0 0.84  0 0 0 0.05 0" />
-            </filter>
-            <rect width="180" height="180" filter="url(#noise)" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#grain)" className="grain" />
-        {mounted && (
-        <g transform={transform}>
-          {/* open plots: where the next rooms can land */}
-          <g className="plots">
-            {plots.map(([gx, gy]) => {
-              const [x, y] = cellToWorld(gx, gy);
-              return (
-                <g key={`${gx},${gy}`} transform={`translate(${x},${y})`} data-plot={`${gx},${gy}`} className="plot">
-                  <polygon points={[P(0.25, 0.25), P(3.75, 0.25), P(3.75, 3.75), P(0.25, 3.75)].map((p) => p.join(",")).join(" ")} />
-                  <text x={0} y={TILE_H / 2 + 4} textAnchor="middle">
-                    Open plot
-                  </text>
-                </g>
-              );
-            })}
-          </g>
+    <div className={`world${landingOn ? " is-landing" : ""}${focus ? " is-focused" : ""}${profile ? " has-profile" : ""}${cinema ? " is-cinema" : ""}${firstPerson ? " is-fp" : ""}${photo ? " is-photo" : ""}`} data-ready={loaded} data-mode={mode}>
+      {mounted && avatar && (
+        <Scene
+          rooms={rooms}
+          avatar={avatar}
+          playerName={name}
+          hoverId={hover}
+          focusId={focus}
+          nearId={near}
+          newIds={newIds}
+          others={others}
+          npcCount={preview ? 2 : Math.max(3, Math.min(6, 6 - others.length))}
+          reduce={reduce}
+          builds={builds}
+          rising={rising}
+          weather={weatherMap}
+          trails={trailList}
+          quests={preview ? undefined : quests}
+          carrying={carrying?.id ?? null}
+          onQuest={(id) => flyTo(id)}
+          guideBird={guide.ready && Boolean(guide.state?.started) && !guide.state?.hidden && !guide.finished}
+          lantern={lantern}
+          frozen={Boolean(profile || searchOpen || picking || cinema || passport || noteFor || (landingOn && !boarded))}
+          agents={agents}
+          landingStops={landingStops}
+          start={start}
+          apiRef={api}
+          onHover={setHover}
+          onEnterRoom={enterRoom}
+          onSelectRoom={selectRoom}
+          onOpenProfile={(id) => {
+            const r = byId.get(id);
+            if (r) openProfile(r.slug);
+          }}
+          onNear={setNear}
+          onPlot={() => (window.location.href = "/studio")}
+          onMode={setMode}
+          onReady={onReady}
+          firstPerson={firstPerson}
+          onExitFirstPerson={() => setFirstPerson(false)}
+          cinemaKey={cinemaKey}
+          onCinemaShot={(i, total, dur, caption) => setShot({ i, total, dur, caption })}
+          onCinemaEnd={endFilm}
+          timeMode={timeMode}
+          rain={rain}
+          onEmote={sendEmote}
+          open={openMap}
+        />
+      )}
 
-          {/* desire paths worn in by visitors walking between rooms */}
-          <g className="trails" aria-hidden>
-            {trailPaths.map((t) => (
-              <path key={t.id} d={t.d} strokeWidth={Math.min(3.2, 0.8 + t.count * 0.25)} opacity={Math.min(0.55, 0.14 + t.count * 0.04)} />
-            ))}
-          </g>
+      {!loaded && (
+        <div className="veil" aria-live="polite">
+          <div className="veil-inner">
+            <svg viewBox="0 0 120 64" aria-hidden className="veil-isle">
+              <path d="M8 20 h104 l-16 14 l-20 18 l-16 8 l-16 -8 l-20 -18 z" className="rock" />
+              <rect x="8" y="14" width="104" height="8" rx="4" className="grass" />
+            </svg>
+            <p>Raising the islands</p>
+            <div className="veil-bar">
+              <span style={{ width: `${Math.round(progress)}%` }} />
+            </div>
+          </div>
+        </div>
+      )}
 
-          {scene.map((it) => {
-            if (it.kind === "plaza")
-              return (
-                <g key="plaza" className="plaza" transform={`translate(0,0)`}>
-                  <Sketch shapes={plaza} seed={42} />
-                </g>
-              );
-            const r = it.room!;
-            const [x, y] = cellToWorld(r.gx, r.gy);
-            const lift = towerLift(r.net);
-            const isHover = hover === r.id || pressed === r.id;
-            const dim = focus && focus !== r.id;
-            const isNew = r.approvedAt && Date.parse(r.approvedAt) > firstBatch + 3600_000 && Date.now() - Date.parse(r.approvedAt) < 7 * 864e5;
-            const isPreview = preview?.roomId === r.id;
-            return (
-              <g
-                key={r.id}
-                data-room={r.id}
-                className={`room${isHover ? " is-hover" : ""}${dim ? " is-dim" : ""}${focus === r.id ? " is-focus" : ""}${isPreview ? " is-preview" : ""}`}
-                transform={`translate(${x},${y - lift})`}
-                onPointerEnter={(e) => e.pointerType === "mouse" && setHover(r.id)}
-                onPointerLeave={() => setHover((h) => (h === r.id ? null : h))}
-                tabIndex={0}
-                role="button"
-                aria-label={`${r.profile.name}. ${r.profile.tagline}`}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") focus === r.id ? openProfile(r.slug) : enterRoom(r.id);
-                }}
-              >
-                <g className="lift">
-                  <polygon className="hit" points={HIT_POLY} />
-                  <RoomGraphic spec={r.spec} imageUrl={r.hasImage ? `/api/rooms/image/${r.versionId}` : null} lift={lift} seed={r.versionId} accent={r.spec?.accent} />
-                  {isNew && (
-                    <g className="new-flag" transform={`translate(${P(4, 0)[0] - 8},${P(4, 0)[1] - 70})`}>
-                      <line x1={0} y1={0} x2={0} y2={26} />
-                      <path d="M0,0 L18,5 L0,10 Z" />
-                    </g>
-                  )}
-                </g>
-                {isHover && !focus && !profile && (
-                  <g className="tag" transform={`translate(0,${-96})`}>
-                    <text textAnchor="middle" y={0}>
-                      {r.profile.name}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
+      {landingOn && landingStops && (
+        <Landing
+          stops={landingStops}
+          byId={byId}
+          avatar={avatar ?? DEFAULT_AVATAR}
+          name={name}
+          ready={loaded}
+          onAvatar={(a) => setAvatar(a)}
+          onStop={onLandingStop}
+          onBoard={onBoard}
+        />
+      )}
 
-          {/* launch beacons: light columns over rooms that announced something in the last 48 hours */}
-          <g className="beacons" aria-hidden>
-            {beacons.map((r) => {
-              const [x, y] = tileCenter(r.gx, r.gy);
-              const lift = towerLift(r.net);
-              return (
-                <g key={r.id} transform={`translate(${x},${y - lift})`} className="beacon">
-                  <polygon points="-16,-40 16,-40 9,-640 -9,-640" fill="url(#beam)" />
-                  <polygon points="-3,-40 3,-40 1.5,-620 -1.5,-620" fill="url(#beam)" className="beam-core" />
-                </g>
-              );
-            })}
-          </g>
-
-          {walkers.length > 0 && (
-            <g className="walkers" aria-hidden>
-              {walkers.map((w) => (
-                <g key={w.id} className="walker">
-                  <circle r={2.4} cy={-11} />
-                  <line x1={0} y1={-8.5} x2={0} y2={-2} />
-                  <animateMotion dur={`${w.dur}s`} begin={`${w.delay}s`} repeatCount="indefinite" path={w.d} rotate="0" />
-                </g>
-              ))}
-            </g>
+      {cinema && (
+        <div className="film" aria-live="polite">
+          <div className="bar top" />
+          <div className="bar bottom" />
+          {shot && (
+            <div className="cut" key={`cut${shot.i}`} style={{ ["--dur" as string]: `${shot.dur}s` }} />
           )}
-        </g>
-        )}
-      </svg>
+          {shot && (
+            <div className={`caption${shot.i === 0 ? " title-card" : ""}`} key={shot.i} style={{ ["--dur" as string]: `${shot.dur}s` }}>
+              <span className="kicker">{shot.caption.kicker}</span>
+              <h2>
+                {shot.caption.title.split(" ").map((word, n) => (
+                  <Fragment key={n}>
+                    <span style={{ animationDelay: `${0.35 + n * 0.09}s` }}>{word}</span>{" "}
+                  </Fragment>
+                ))}
+              </h2>
+              <p>{shot.caption.body}</p>
+            </div>
+          )}
+          <div className="film-foot">
+            <div className="ticks" aria-hidden>
+              {shot && Array.from({ length: shot.total }, (_, n) => <span key={n} className={n < shot.i ? "done" : n === shot.i ? "now" : ""} style={n === shot.i ? { ["--dur" as string]: `${shot.dur}s` } : undefined} />)}
+            </div>
+            <button className="skip" onClick={endFilm}>
+              Skip intro <kbd>Esc</kbd>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ---------- chrome ---------- */}
       <header className="chrome top">
         <div className="brand">
-          <Link href="/" className="wordmark" onClick={(e) => { e.preventDefault(); leaveRoom(); }}>
-            <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
-              <path d="M4 20 V10 a7 7 0 0 1 14 0 V20 M8 20 V11 a3 3 0 0 1 6 0 V20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <Link
+            href="/"
+            className="wordmark"
+            onClick={(e) => {
+              e.preventDefault();
+              toOverview();
+            }}
+          >
+            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
+              <path d="M3 13 h20 l-4 5 l-6 6 l-6 -6 z" fill="currentColor" opacity=".25" />
+              <path d="M7 13 V9 a6 6 0 0 1 12 0 V13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M3 13 h20" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
             </svg>
             Vibe Tribe
           </Link>
-          {focusRoom ? (
-            <button className="crumb" onClick={leaveRoom}>
-              <span aria-hidden>‹</span> World map
-            </button>
-          ) : (
-            <span className="count">
-              {rooms.length} rooms open{online ? `, ${online} here now` : ""}
-            </span>
-          )}
+          <span className="count hide-sm">
+            {rooms.length} islands{online ? `, ${online} ${online === 1 ? "visitor" : "visitors"} here now` : ""}
+          </span>
         </div>
         <nav className="actions">
           <button className="ghost" onClick={() => setSearchOpen(true)}>
-            Find a room <kbd>/</kbd>
+            Find a room <kbd className="hide-sm">/</kbd>
           </button>
           {viewer?.isAdmin && (
             <Link className="ghost hide-sm" href="/admin">
@@ -583,24 +1011,78 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
         </nav>
       </header>
 
-      {preview && <div className="preview-banner">{preview.banner}</div>}
-
-      {focusRoom && !profile && (
-        <div className="room-hint" key={focusRoom.id}>
-          <strong>{focusRoom.profile.name}</strong>
-          <span>{focusRoom.profile.tagline}</span>
-          <button className="lit small" onClick={() => openProfile(focusRoom.slug)}>
-            Meet {focusRoom.profile.owner?.split(" ")[0] ?? focusRoom.profile.name}
-          </button>
-          <span className="hint-sub">or tap the glowing mainframe</span>
+      {preview && (
+        <div className="preview-banner" role="status">
+          {liveNote ?? preview.banner}
+          {preview.live && !liveNote && <span className="live-dot">Watching for new drafts from your agent</span>}
         </div>
       )}
 
-      {!focus && beacons.length > 0 && (
+      {focusRoom && !profile && (
+        <div className="room-hint" key={focusRoom.id} style={{ ["--accent" as string]: focusRoom.spec?.accent ?? "#FFB547" }}>
+          <div className="hint-text">
+            {mounted && hours.get(focusRoom.id) && (
+              <span className={`open-pill${hours.get(focusRoom.id)!.open ? " is-open" : ""}`}>{openLabel(hours.get(focusRoom.id)!, clock)}</span>
+            )}
+            <strong>{focusRoom.profile.name}</strong>
+            <span>{focusRoom.profile.tagline}</span>
+            {weatherMap[focusRoom.id] && <span className="wx-line">{weatherLine(weatherMap[focusRoom.id])}</span>}
+          </div>
+          {!preview &&
+            (() => {
+              const ask = quests.find((q) => q.roomId === focusRoom.id);
+              if (carrying && carrying.roomId !== focusRoom.id) {
+                const from = byId.get(carrying.roomId)?.profile.name ?? "their";
+                return (
+                  <div className="quest-box">
+                    <span>
+                      Could {focusRoom.profile.name} help {from}? They are looking for “{carrying.ask}”.
+                    </span>
+                    {standingIn === focusRoom.id ? (
+                      <button className="lit small" onClick={() => deliver(focusRoom.id)} disabled={delivering}>
+                        Hand over the parcel
+                      </button>
+                    ) : (
+                      <span className="hint-sub">Walk onto this island to hand it over.</span>
+                    )}
+                  </div>
+                );
+              }
+              if (ask && carrying?.id !== ask.id)
+                return (
+                  <div className="quest-box">
+                    <span>
+                      <b>Looking for</b> “{ask.ask}”
+                    </span>
+                    <button className="ghost small" onClick={() => pickUp(ask)}>
+                      Carry this ask to someone who fits
+                    </button>
+                  </div>
+                );
+              return null;
+            })()}
+          <button className="lit small" onClick={() => openProfile(focusRoom.slug)}>
+            {near === focusRoom.id ? (touch ? "Open profile" : "Open profile (E)") : `Meet ${focusRoom.profile.owner?.split(" ")[0] ?? focusRoom.profile.name}`}
+          </button>
+          <span className="hint-sub">
+            {near === focusRoom.id ? "You're at the mainframe" : "or walk up to the glowing mainframe"}
+            {!preview && (
+              <>
+                {" · "}
+                <button className="link-btn" onClick={() => setNoteFor(focusRoom.id)}>
+                  Send a paper-plane note
+                </button>
+              </>
+            )}
+          </span>
+        </div>
+      )}
+
+      {!focus && !profile && beacons.length > 0 && (
         <div className="tonight">
-          <span className="tonight-label">Lit tonight</span>
+          <span className="tonight-label">Launched this week</span>
           {beacons.map((r) => (
-            <button key={r.id} onClick={() => enterRoom(r.id)}>
+            <button key={r.id} onClick={() => flyTo(r.id)}>
               <b>{r.profile.name}</b> {r.beacon!.text}
             </button>
           ))}
@@ -608,8 +1090,26 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
       )}
 
       <footer className="chrome bottom">
-        <span className="hint">{tour ? `Tour: ${tour.i + 1} of ${tourOrder.length}` : "Drag to pan, scroll or pinch to zoom"}</span>
+        <div className="you">
+          <button className="avatar-btn" onClick={() => setPicking(true)} aria-label="Change your character">
+            {avatar && <img src={`/assets/chars/previews/${avatar}.png`} alt="" />}
+          </button>
+          <span className="hint">
+            {tour
+              ? `Tour: ${tour.i + 1} of ${tourOrder.length}`
+              : touch
+                ? "Tap to walk, drag to look around, pinch to zoom"
+                : firstPerson
+                  ? "WASD to walk, drag or arrows to look, V to step back out"
+                  : "WASD to walk, drag to look around, scroll to zoom, V for first person"}
+          </span>
+        </div>
         <div className="zoom">
+          {guide.ready && (guide.state?.hidden || !guide.state?.started) && (
+            <button onClick={guide.show} className="hide-sm">
+              Field guide
+            </button>
+          )}
           {tour ? (
             <button onClick={() => setTour(null)}>Stop tour</button>
           ) : (
@@ -617,14 +1117,235 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
               Take the tour
             </button>
           )}
-          <button aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
+          {mode !== "overview" && (
+            <button onClick={toOverview} aria-label="Show the whole map">
+              Map
+            </button>
+          )}
+          {mode !== "follow" && (
+            <button
+              onClick={() => {
+                setFocus(null);
+                api.current?.follow();
+              }}
+              className="hide-sm"
+            >
+              Find me
+            </button>
+          )}
+          <span className="emote-anchor">
+            <button aria-label="Emote" aria-expanded={emoteOpen} title="Emote (1 to 4)" onClick={() => setEmoteOpen((v) => !v)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                <circle cx="12" cy="12" r="9" />
+                <path d="M8.5 14.5q3.5 3 7 0" />
+                <circle cx="9" cy="10" r=".6" fill="currentColor" />
+                <circle cx="15" cy="10" r=".6" fill="currentColor" />
+              </svg>
+            </button>
+            {emoteOpen && <EmoteTray onPick={(e) => api.current?.emote(e)} onClose={() => setEmoteOpen(false)} />}
+          </span>
+          <button
+            aria-label="Photo mode"
+            title="Photo mode (C)"
+            onClick={() => {
+              setPhoto(true);
+              setSettings(false);
+              setFirstPerson(false);
+              sound.play("latch", 0.5);
+            }}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
+              <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+              <circle cx="12" cy="13" r="3.5" />
+            </svg>
+          </button>
+          <button className="passport-btn" aria-label={`Passport, ${rooms.filter((r) => visits[r.id]).length} of ${rooms.length} islands`} title="Passport (P)" onClick={() => setPassport(true)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
+              <rect x="5" y="3" width="14" height="18" rx="2" />
+              <circle cx="12" cy="10.5" r="3" />
+              <path d="M9 16.5h6" strokeLinecap="round" />
+            </svg>
+            <span key={rooms.filter((r) => visits[r.id]).length} className="pp-count">
+              {rooms.filter((r) => visits[r.id]).length}/{rooms.length}
+            </span>
+          </button>
+          <button
+            aria-pressed={firstPerson}
+            onClick={() => {
+              setFirstPerson((f) => !f);
+              sound.play("select", 0.4);
+            }}
+            title="Switch view (V)"
+          >
+            {firstPerson ? "Third person" : "First person"}
+          </button>
+          <button aria-label="Zoom out" onClick={() => api.current?.zoom(0.8)}>
             −
           </button>
-          <button aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+          <button aria-label="Zoom in" onClick={() => api.current?.zoom(1.25)}>
             +
+          </button>
+          <button
+            aria-label="Sound settings"
+            aria-expanded={settings}
+            onClick={() => {
+              sound.unlock();
+              setSettings((s) => !s);
+            }}
+          >
+            {muted ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+                <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+                <path d="M17 9l5 6M22 9l-5 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+                <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+                <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            )}
           </button>
         </div>
       </footer>
+
+      {settings && !cinema && (
+        <div className="settings" role="dialog" aria-label="Sound and sky settings">
+          <label className="slider">
+            <span>
+              Music <b>{Math.round(snd.music * 100)}%</b>
+            </span>
+            <input type="range" min={0} max={100} value={Math.round(snd.music * 100)} onChange={(e) => sound.setMusicVolume(Number(e.target.value) / 100)} />
+          </label>
+          <label className="slider">
+            <span>
+              Effects <b>{Math.round(snd.sfx * 100)}%</b>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(snd.sfx * 100)}
+              onChange={(e) => sound.setSfxVolume(Number(e.target.value) / 100)}
+              onPointerUp={() => sound.play("click", 0.8)}
+            />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={muted} onChange={(e) => sound.setMuted(e.target.checked)} /> Mute everything
+          </label>
+          <div className="seg-field">
+            <span>Sky</span>
+            <div className="seg" role="radiogroup" aria-label="Time of day">
+              {TIME_MODES.map((t) => (
+                <button key={t.id} role="radio" aria-checked={timeMode === t.id} className={timeMode === t.id ? "on" : ""} onClick={() => setSky(t.id)}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {timeMode === "live" && (
+              <small className="muted">It's {clock.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} where you are, so the islands match.</small>
+            )}
+          </div>
+          <div className="seg-field">
+            <span>Weather</span>
+            <div className="seg" role="radiogroup" aria-label="Weather">
+              {(["live", "clear", "rain"] as WeatherMode[]).map((w) => (
+                <button key={w} role="radio" aria-checked={weather === w} className={weather === w ? "on" : ""} onClick={() => setWeatherMode(w)}>
+                  {w === "live" ? "Live" : w === "clear" ? "Clear" : "Rain"}
+                </button>
+              ))}
+            </div>
+            {weather === "live" && <small className="muted">Votes send petals, launches fire fireworks, a quiet hour brings rain.</small>}
+          </div>
+          <p className="muted small-print">Saved on this device.</p>
+          <div className="settings-actions">
+            <button className="ghost small" onClick={() => setPicking(true)}>
+              Change character
+            </button>
+            <button className="ghost small" onClick={startFilm}>
+              Replay intro
+            </button>
+          </div>
+        </div>
+      )}
+
+      {nearRoom && touch && !profile && focus !== nearRoom.id && (
+        <button className="lit near-btn" onClick={() => openProfile(nearRoom.slug)}>
+          Open {nearRoom.profile.name}
+        </button>
+      )}
+
+      {carrying && !cinema && (
+        <div className="carry-chip" role="status">
+          <span className="parcel-icon" aria-hidden />
+          <span>
+            Carrying {byId.get(carrying.roomId)?.profile.name ?? "an"}’s ask: “{carrying.ask}”
+          </span>
+          <button
+            className="link-btn"
+            onClick={() => {
+              const ids = matchNeed(rooms.filter((r) => r.id !== carrying.roomId), carrying.ask).map((m) => m.room.id);
+              if (!ids.length) return setToast("The lantern bird found no island for that. Try one you know.");
+              setLantern((l) => ({ need: carrying.ask, ids, n: (l?.n ?? 0) + 1 }));
+              toOverview();
+            }}
+          >
+            Ask the lantern bird
+          </button>
+          <button className="link-btn" onClick={putBack}>
+            Put it back
+          </button>
+        </div>
+      )}
+
+      {ceremony && byId.get(ceremony.id) && !cinema && (
+        <div className="ceremony" key={ceremony.key} role="status">
+          <span className="ceremony-kicker">{ceremony.kind === "raise" ? "A new island is rising" : "An island just changed"}</span>
+          <strong>{byId.get(ceremony.id)!.profile.name}</strong>
+          <span>{ceremony.kind === "raise" ? "Approved a moment ago. Watch it build itself, then go and say hello." : "Its owner's new version was just approved."}</span>
+          <div className="ceremony-actions">
+            <button
+              className="lit small"
+              onClick={() => {
+                flyTo(ceremony.id);
+                setCeremony(null);
+              }}
+            >
+              Go see it
+            </button>
+            <button className="ghost small" onClick={() => setCeremony(null)}>
+              Later
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!cinema && !picking && !photo && <FieldGuide guide={guide} onShow={showGuide} member={Boolean(viewer?.isMember)} />}
+
+      {lantern && !profile && (
+        <div className="lantern-card" role="status" aria-label="Islands the lantern bird found">
+          <p>
+            The lantern bird found {lantern.ids.length === 1 ? "one island" : `${lantern.ids.length} islands`} for “{lantern.need}”
+          </p>
+          <ol>
+            {lantern.ids.map((id) => {
+              const r = byId.get(id);
+              if (!r) return null;
+              return (
+                <li key={id}>
+                  <button onClick={() => flyTo(id)}>
+                    <i style={{ background: r.spec?.accent ?? "#F4B860" }} aria-hidden />
+                    <b>{r.profile.name}</b>
+                    <span>{r.profile.category}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          <button className="ghost small" onClick={() => setLantern(null)}>
+            Let it fly home
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="toast" role="status">
@@ -632,11 +1353,36 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
         </div>
       )}
 
+      {stampFlash && byId.get(stampFlash.id) && (
+        <StampFlash key={stampFlash.key} room={byId.get(stampFlash.id)!} date={stampFlash.date} count={rooms.filter((r) => visits[r.id]).length} total={rooms.length} />
+      )}
+
+      {passport && (
+        <Passport
+          rooms={rooms}
+          visits={visits}
+          name={name}
+          avatar={avatar ?? DEFAULT_AVATAR}
+          onClose={() => setPassport(false)}
+          onGo={(id) => {
+            setPassport(false);
+            flyTo(id);
+          }}
+        />
+      )}
+
+      {noteFor && byId.get(noteFor) && <NoteComposer room={byId.get(noteFor)!} name={name} onClose={() => setNoteFor(null)} onSent={(n, t) => sendNote(noteFor, n, t)} />}
+
+      {photo && <PhotoMode snapshot={() => api.current?.snapshot("image/png") ?? null} onClose={() => setPhoto(false)} name={name} />}
+
+      {picking && <CharacterPicker current={avatar ?? DEFAULT_AVATAR} name={name ?? ""} onPick={pick} onClose={() => setPicking(false)} first={firstVisit} />}
+
       {profileRoom && (
         <ProfilePanel
           room={profileRoom}
           rooms={rooms}
           trails={trails}
+          postcard={postcard}
           myVote={votes[profileRoom.id] ?? 0}
           onVote={(v) => vote(profileRoom.id, v)}
           onClose={closeProfile}
@@ -644,7 +1390,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
             const r = bySlug.get(slug);
             if (!r) return;
             setProfile(null);
-            enterRoom(r.id);
+            flyTo(r.id);
             window.history.replaceState({}, "", "/");
           }}
           preview={Boolean(preview)}
@@ -658,11 +1404,20 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           onPick={(id) => {
             setSearchOpen(false);
             setProfile(null);
-            enterRoom(id);
+            flyTo(id);
           }}
           onTour={() => {
             setSearchOpen(false);
             setTour({ i: 0 });
+          }}
+          onLantern={(need, ids) => {
+            setSearchOpen(false);
+            setProfile(null);
+            setTour(null);
+            setFirstPerson(false);
+            setLantern((l) => ({ need, ids, n: (l?.n ?? 0) + 1 }));
+            toOverview();
+            fx.emit({ type: "did", what: "lantern" });
           }}
         />
       )}
@@ -670,9 +1425,43 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   );
 }
 
-export function towerTiles(net: number) {
-  return 1 + Math.max(0, Math.floor(net / 10));
-}
-export function towerLift(net: number) {
-  return (towerTiles(net) - 1) * LEVEL;
+function CharacterPicker({ current, name, onPick, onClose, first }: { current: string; name: string; onPick: (a: string, n: string) => void; onClose: () => void; first: boolean }) {
+  const [sel, setSel] = useState(current);
+  const [n, setN] = useState(name);
+  return (
+    <div className="picker-wrap" role="dialog" aria-modal="true" aria-label="Choose your character">
+      <form
+        className="picker"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onPick(sel, n);
+        }}
+      >
+        {first && <span className="picker-step">Before you land</span>}
+        <h2>{first ? "Who's visiting?" : "Change your character"}</h2>
+        <p>Pick someone to walk the islands as, and tell us what to call you. Other visitors see both.</p>
+        <div className="picker-grid" role="radiogroup" aria-label="Characters">
+          {AVATARS.map((a) => (
+            <button type="button" key={a} role="radio" aria-checked={sel === a} className={sel === a ? "on" : ""} onClick={() => setSel(a)} aria-label={a.replace("-", " ")}>
+              <img src={`/assets/chars/previews/${a}.png`} alt="" />
+            </button>
+          ))}
+        </div>
+        <label className="picker-name">
+          <span>Your name{first ? "" : " (optional)"}</span>
+          <input value={n} onChange={(e) => setN(e.target.value)} maxLength={24} placeholder="e.g. Sam from Lisbon" required={first} autoFocus={first} />
+        </label>
+        <div className="picker-actions">
+          {!first && (
+            <button type="button" className="ghost" onClick={onClose}>
+              Cancel
+            </button>
+          )}
+          <button className="lit" disabled={first && !n.trim()}>
+            {first ? "Begin the journey" : "Save character"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }

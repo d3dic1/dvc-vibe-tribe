@@ -36,6 +36,26 @@ export const PROP_KINDS = [
   "globe",
   "scroll",
   "chair",
+  "coffee",
+  "speaker",
+  "tv",
+  "table",
+  "stool",
+  "books",
+  "boxes",
+  "flowers",
+  "fruit",
+  "clothes",
+  "mannequin",
+  "register",
+  "parasol",
+  "gacha",
+  "bear",
+  "radio",
+  "fridge",
+  "armchair",
+  "bush",
+  "rock",
 ] as const;
 export type PropKind = (typeof PROP_KINDS)[number];
 
@@ -120,6 +140,15 @@ export const ProfileSchema = z.object({
     .max(4)
     .optional(),
   availableForWork: z.boolean().optional(),
+  hours: z
+    .object({
+      tz: z.string().max(60).describe("IANA time zone, e.g. 'Europe/Brussels'"),
+      days: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("Days open, 0 = Sunday ... 6 = Saturday"),
+      open: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Opening time, 24-hour, e.g. '09:00'"),
+      close: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/).describe("Closing time, 24-hour, e.g. '17:30'. Earlier than open means it runs past midnight."),
+    })
+    .optional()
+    .describe("When the owner is around to reply. Each island shows Open now, or when it is back, in the visitor's own time zone."),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
 
@@ -145,12 +174,13 @@ export const TEMPLATE = {
 };
 
 export const PALETTE = {
-  ink: "#121A2B",
-  chalk: "#EFE8D8",
-  sodium: "#F4B860",
-  phosphor: "#6FD3C2",
-  slate: "#4A566B",
-  floor: "#1B2438",
+  plum: "#2D2346",
+  cloud: "#FFFDF9",
+  sun: "#FFB547",
+  blush: "#F7B7C8",
+  sky: "#A9B8EF",
+  grass: "#BFE5A6",
+  rock: "#C9A7BF",
 } as const;
 
 export const PROP_CATALOG: Record<PropKind, { footprint: [number, number]; about: string }> = {
@@ -180,15 +210,35 @@ export const PROP_CATALOG: Record<PropKind, { footprint: [number, number]; about
   globe: { footprint: [0.5, 0.5], about: "Globe on a stand." },
   scroll: { footprint: [0.8, 0.5], about: "Lectern with an open scroll." },
   chair: { footprint: [0.5, 0.5], about: "Chair." },
+  coffee: { footprint: [0.4, 0.4], about: "Coffee machine; put it on a counter or table." },
+  speaker: { footprint: [0.5, 0.5], about: "Floor speaker." },
+  tv: { footprint: [1, 0.4], about: "Television on a low cabinet." },
+  table: { footprint: [1.2, 0.8], about: "Table." },
+  stool: { footprint: [0.4, 0.4], about: "Bar stool." },
+  books: { footprint: [0.4, 0.3], about: "A stack of books." },
+  boxes: { footprint: [1, 0.5], about: "Shelf of stock boxes." },
+  flowers: { footprint: [0.8, 0.8], about: "Flower stall." },
+  fruit: { footprint: [0.8, 0.8], about: "Fruit stall." },
+  clothes: { footprint: [1, 0.5], about: "Clothing rack." },
+  mannequin: { footprint: [0.5, 0.5], about: "Mannequin." },
+  register: { footprint: [0.8, 0.6], about: "Cash register." },
+  parasol: { footprint: [1, 1], about: "Outdoor parasol." },
+  gacha: { footprint: [0.5, 0.5], about: "Capsule toy machine." },
+  bear: { footprint: [0.4, 0.4], about: "Teddy bear." },
+  radio: { footprint: [0.4, 0.3], about: "Retro radio." },
+  fridge: { footprint: [0.7, 0.7], about: "Fridge." },
+  armchair: { footprint: [0.8, 0.8], about: "Lounge chair." },
+  bush: { footprint: [0.7, 0.7], about: "Round bush." },
+  rock: { footprint: [0.6, 0.6], about: "Boulder." },
 };
 
-export const ART_BRIEF = `Vibe Tribe room template.
-Every room sits on the same square footprint seen from the same isometric camera.
-Floor edges run 2 pixels across for every 1 pixel up. Light comes from the upper left:
-tops are lightest, faces turned to the lower left are mid-tone, faces turned to the lower right are darkest.
-Lines are hand-drawn chalk (${PALETTE.chalk}) on night ink (${PALETTE.ink}). Signs glow sodium (${PALETTE.sodium});
-working screens glow phosphor (${PALETTE.phosphor}). Keep every edge of the footprint clear so neighbours line up.
-A mainframe with a visible screen always stands on the back-right wall: it is how visitors open your profile.
-For an image upload, export a 1024 x 1024 transparent PNG with the floor diamond at
-top (512,448), right (1024,704), bottom (512,960), left (0,704), and the mainframe screen inside
-x 800-895, y 525-680. Everything outside your room must be fully transparent.`;
+export const ART_BRIEF = `Vibe Tribe room template (Cloud Archipelago).
+Every room is a 4 x 4 floating island above a sea of clouds at sunrise, built in 3D from the room spec:
+floor pattern and tone, back walls, a sign, props placed on the u/v grid (0-4 each way), and a mainframe
+that always stands on the back wall at u 3.25, v 0.42. Visitors open your profile from the mainframe, so keep
+the 1 x 1 cell in front of it clear. Use soft pastel tones for floors and walls (the sky is lavender to peach)
+and one strong brand colour as the accent: it lights the sign, the mainframe glow and the rug.
+For an image upload instead, export a 1024 x 1024 transparent PNG drawn on the same footprint:
+the floor diamond at top (512,448), right (1024,704), bottom (512,960), left (0,704), lit from the upper left,
+with the mainframe screen inside x 800-895, y 525-680. It stands in your island as a paper diorama.
+Everything outside your room must be fully transparent.`;

@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { userFromKey } from "./auth";
-import { AgentError, baseUrl, connect, launchUpdate, myRoom, saveDraft, submit, template, uploadPng } from "./agent";
+import { AgentError, agentAtWork, baseUrl, connect, launchUpdate, myRoom, saveDraft, submit, template, uploadPng } from "./agent";
 import { ProfileSchema, RoomSpecSchema } from "./spec";
 
 /**
@@ -31,7 +31,7 @@ const TOOLS = [
   {
     name: "save_room_draft",
     description:
-      "Builds the member's room as a PRIVATE draft from a room spec and/or a profile. Nothing goes public until the owner submits it and an admin approves it. Returns a preview link. Interview the owner for their story, audience, problem, price, location, a dated user or sales count, featured work and contact details before writing the profile.",
+      "Builds the member's room as a PRIVATE draft from a room spec and/or a profile. Nothing goes public until the owner submits it and an admin approves it. Returns a preview link. Interview the owner for their story, audience, problem, price, location, a dated user or sales count, featured work, contact details and opening hours with their time zone before writing the profile.",
     inputSchema: {
       type: "object",
       properties: { spec: specSchema, profile: profileSchema },
@@ -155,6 +155,7 @@ async function dispatch(msg: Rpc, user: NonNullable<Awaited<ReturnType<typeof us
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
       try {
         await connect(user, "mcp");
+        await agentAtWork(user, "mcp", name);
         const result = await callTool(name, args, user, base);
         return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false };
       } catch (e) {

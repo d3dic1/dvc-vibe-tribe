@@ -4,6 +4,34 @@ import { type User, recordConnection, type KeyKind } from "./auth";
 import { ART_BRIEF, PALETTE, PROP_CATALOG, ProfileSchema, RoomSpecSchema, TEMPLATE, FLOOR_PATTERNS, SCREEN_MODES, MOTIONS, SIGN_STYLES, WALLS } from "./spec";
 import { createDraft, DraftError, postUpdate, roomForOwner, submitVersion, versionsForOwner } from "./rooms";
 import { validateRoomPng } from "./png";
+import { logEvent, q1 } from "./db";
+
+/** what an agent is doing, in a few words, for the little builder on the owner's island */
+const DOING: Record<string, string> = {
+  get_room_template: "reading the room template",
+  get_my_room: "checking the room",
+  save_room_draft: "building a new draft",
+  upload_room_png: "painting the room",
+  submit_for_review: "sending it for review",
+  post_launch_update: "posting a launch",
+};
+
+/**
+ * Tells the map that an owner's agent is at work, so a little builder appears on their island while
+ * it works. Only islands already on the map show it, and only the kind of work: never the draft.
+ */
+export async function agentAtWork(user: User, kind: KeyKind, tool: string) {
+  if (!DOING[tool]) return;
+  try {
+    const room = await roomForOwner(user.id);
+    if (!room || room.gx == null) return;
+    const c = await q1<{ agent: string | null }>("SELECT agent FROM connections WHERE user_id = ? AND kind = ?", [user.id, kind]);
+    // "claude-code 2.1.0" becomes "Claude"; anything we don't know is just "their agent"
+    const raw = (c?.agent ?? "").toLowerCase();
+    const who = /claude/.test(raw) ? "Claude" : /codex/.test(raw) ? "Codex" : /gemini/.test(raw) ? "Gemini" : /cursor/.test(raw) ? "Cursor" : null;
+    await logEvent("agent", room.id, null, { tool, doing: DOING[tool], who });
+  } catch {}
+}
 
 /** One set of actions behind both the MCP server and the REST API, so every route makes the same private draft. */
 
@@ -37,7 +65,7 @@ export function template(base: string) {
     options: { floorPatterns: FLOOR_PATTERNS, screenModes: SCREEN_MODES, motions: MOTIONS, signStyles: SIGN_STYLES, walls: WALLS },
     coordinates:
       "Props sit on a 4 x 4 grid. u runs from the back-right wall (0) to the front-left edge (4); v runs from the back-left wall (0) to the front-right edge (4). Keep the mainframe pad clear: u 2.95-3.8, v 0.12-0.74. Desks and counters raise monitors, laptops, phones, clocks, globes and bottles placed on them.",
-    profileAsks: "Ask the owner for the story, audience, problem, price, location, a dated user or sales count, featured work and contact details.",
+    profileAsks: "Ask the owner for the story, audience, problem, price, location, a dated user or sales count, featured work, contact details and opening hours with their time zone.",
     artSheetPdf: `${base}/api/brief.pdf`,
     pngTemplate: `${base}/api/template.png`,
     example: EXAMPLE,

@@ -7,11 +7,11 @@ const hex = (h: string) => {
   const n = parseInt(h.slice(1), 16);
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
-const INK = hex("#121A2B");
-const PAPER = hex("#F6F2E8");
-const SOFT = hex("#5B6478");
-const SODIUM = hex("#C98A35");
-const PHOS = hex("#2F9C8A");
+const INK = hex("#2D2346");
+const PAPER = hex("#FFF8F0");
+const SOFT = hex("#6E6388");
+const SODIUM = hex("#C9781F");
+const PHOS = hex("#2F8FA3");
 const safe = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[^\x20-\x7E\n]/g, "");
 
 function wrap(text: string, font: PDFFont, size: number, width: number) {
@@ -73,9 +73,9 @@ export async function buildBriefPdf(opts: { username: string; base: string; room
     const d = pts.map(([x, y], i) => `${i ? "L" : "M"} ${X(x).toFixed(1)} ${(842 - Y(y)).toFixed(1)}`).join(" ") + " Z";
     p1.drawSvgPath(d, { x: 0, y: 842, color: fill, borderColor: stroke, borderWidth: w, opacity: op, borderOpacity: 1 });
   };
-  poly([[0, 704], [512, 960], [512, 1024], [0, 768]], hex("#3A4560"));
-  poly([[1024, 704], [512, 960], [512, 1024], [1024, 768]], hex("#26304A"));
-  poly([f.top as [number, number], f.right as [number, number], f.bottom as [number, number], f.left as [number, number]], hex("#1B2438"));
+  poly([[0, 704], [512, 960], [512, 1024], [0, 768]], hex("#BFE5A6"));
+  poly([[1024, 704], [512, 960], [512, 1024], [1024, 768]], hex("#C9A7BF"));
+  poly([f.top as [number, number], f.right as [number, number], f.bottom as [number, number], f.left as [number, number]], hex("#F4EBDD"));
   // grid
   for (let k = 1; k < 4; k++) {
     const a: [number, number] = [512 + k * 128, 448 + k * 64];
@@ -111,11 +111,11 @@ export async function buildBriefPdf(opts: { username: string; base: string; room
   p1.drawText("Palette", { x: colX, y, size: 13, font: bold, color: INK });
   y -= 18;
   const sw: [string, string][] = [
-    ["Night ink (canvas)", PALETTE.ink],
-    ["Chalk (outlines)", PALETTE.chalk],
-    ["Sodium (signs, lamps)", PALETTE.sodium],
-    ["Phosphor (working screens)", PALETTE.phosphor],
-    ["Slate (shadows)", PALETTE.slate],
+    ["Plum (outlines, text)", PALETTE.plum],
+    ["Sunrise gold (signs, lamps)", PALETTE.sun],
+    ["Blush (soft accents)", PALETTE.blush],
+    ["Morning sky (backdrop)", PALETTE.sky],
+    ["Island grass (rim)", PALETTE.grass],
   ];
   sw.forEach(([name, h], i) => {
     const yy = y - i * 20;

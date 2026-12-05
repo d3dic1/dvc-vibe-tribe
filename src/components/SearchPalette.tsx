@@ -1,15 +1,18 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PublicRoom } from "@/lib/rooms";
+import { matchNeed } from "@/lib/match";
 
 type Props = {
   rooms: PublicRoom[];
   onClose: () => void;
   onPick: (id: string) => void;
   onTour: () => void;
+  /** send the lantern bird to the best matches for a need, best first */
+  onLantern: (need: string, ids: string[]) => void;
 };
 
-export function SearchPalette({ rooms, onClose, onPick, onTour }: Props) {
+export function SearchPalette({ rooms, onClose, onPick, onTour, onLantern }: Props) {
   const [qText, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [country, setCountry] = useState<string | null>(null);
@@ -37,6 +40,10 @@ export function SearchPalette({ rooms, onClose, onPick, onTour }: Props) {
       .map((x) => x.r);
   }, [rooms, qText, country]);
 
+  // a need in plain words ("someone to fix my website") finds islands even when no name matches
+  const needs = useMemo(() => (qText.trim().length >= 3 ? matchNeed(rooms, qText) : []), [rooms, qText]);
+  const sendBird = () => needs.length && onLantern(qText.trim(), needs.map((m) => m.room.id));
+
   const savedRooms = rooms.filter((r) => saved.includes(r.slug));
 
   function surprise() {
@@ -61,11 +68,23 @@ export function SearchPalette({ rooms, onClose, onPick, onTour }: Props) {
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setSel((s) => Math.max(0, s - 1));
-            } else if (e.key === "Enter" && results[sel]) onPick(results[sel].id);
+            } else if (e.key === "Enter" && e.shiftKey) sendBird();
+            else if (e.key === "Enter" && results[sel]) onPick(results[sel].id);
           }}
-          placeholder="Search by name, skill or industry"
+          placeholder="Search a name, or say what you need"
           aria-label="Search rooms"
         />
+        {needs.length > 0 && (
+          <button className="lantern-send" onClick={sendBird}>
+            <span className="lantern-icon" aria-hidden />
+            <span>
+              <b>Send the lantern bird</b>
+              <span>
+                It flies to the {needs.length === 1 ? "island" : `${needs.length} islands`} that best fit “{qText.trim()}”. Shift + Enter
+              </span>
+            </span>
+          </button>
+        )}
         <div className="palette-filters">
           <button onClick={surprise}>Jump to a random room</button>
           <button onClick={onTour}>Take the tour</button>
@@ -93,7 +112,11 @@ export function SearchPalette({ rooms, onClose, onPick, onTour }: Props) {
         <div className="palette-group">
           <h3>{qText ? `${results.length} ${results.length === 1 ? "room" : "rooms"}` : "Every room"}</h3>
           {results.length === 0 ? (
-            <p className="empty">No room matches “{qText}”. Try a skill such as “WordPress” or “fitness”.</p>
+            <p className="empty">
+              {needs.length
+                ? "No name matches that, but the lantern bird above knows where to look."
+                : `No room matches “${qText}”. Try a skill such as “WordPress” or “fitness”.`}
+            </p>
           ) : (
             <ul>
               {results.map((r, i) => (

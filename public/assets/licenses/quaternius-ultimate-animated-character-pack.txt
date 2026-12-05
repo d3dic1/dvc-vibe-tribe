@@ -1,0 +1,8 @@
+Ultimate Animated Character Pack (November 2019) by Quaternius
+https://quaternius.com/packs/ultimatedanimatedcharacter.html
+
+License: CC0 1.0 Universal (public domain dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Used in Vibe Tribe: 16 characters (Casual, Casual2, Casual3, Casual_Bald, Suit, Chef,
+Doctor_Young, Worker and OldClassy_Female), converted from glTF to compressed GLB.

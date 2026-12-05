@@ -1,5 +1,5 @@
 import "server-only";
-import { q, q1, run, now, uid } from "./db";
+import { q, q1, run, now, uid, logEvent } from "./db";
 import type { Profile, RoomSpec } from "./spec";
 
 export type VersionStatus = "draft" | "submitted" | "approved" | "rejected" | "superseded";
@@ -308,12 +308,15 @@ export async function approveVersion(versionId: string) {
   if (gx == null || gy == null) {
     [gx, gy] = await choosePlot(v.spec?.preferNeighbor);
   }
+  const before = await q1<{ approved_at: string | null }>("SELECT approved_at FROM rooms WHERE id = ?", [v.roomId]);
   await run("UPDATE room_versions SET status = 'superseded' WHERE room_id = ? AND status = 'approved'", [v.roomId]);
   await run("UPDATE room_versions SET status = 'approved', reviewed_at = ? WHERE id = ?", [now(), versionId]);
   await run(
     "UPDATE rooms SET approved_version_id = ?, gx = ?, gy = ?, approved_at = COALESCE(approved_at, ?) WHERE id = ?",
     [versionId, gx, gy, now(), v.roomId],
   );
+  // everyone on the map sees it: a new island rises out of the clouds, an updated one rebuilds in place
+  await logEvent(before?.approved_at ? "rebuild" : "raise", v.roomId, null, { slug: v.slug });
   return { slug: v.slug, gx, gy };
 }
 
@@ -358,5 +361,6 @@ export async function postUpdate(roomId: string, text: string, url?: string | nu
     url ?? null,
     now(),
   ]);
+  await logEvent("launch", roomId, null, { text });
   return id;
 }

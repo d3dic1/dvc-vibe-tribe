@@ -41,7 +41,7 @@ export async function GET() {
     }
   };
   const f = TEMPLATE.floor;
-  const chalk: [number, number, number, number] = [239, 232, 216, 255];
+  const chalk: [number, number, number, number] = [45, 35, 70, 255]; // plum guide lines
   fillPoly([[0, 704], [512, 960], [512, 1024], [0, 768]], [42, 52, 80, 255]);
   fillPoly([[1024, 704], [512, 960], [512, 1024], [1024, 768]], [27, 35, 56, 255]);
   fillPoly([f.top, f.right, f.bottom, f.left] as [number, number][], [27, 36, 56, 255]);

@@ -37,7 +37,7 @@ export default async function Preview({ params }: { params: Promise<{ id: string
       trails={(await getTrails()).map((t) => ({ ...t, count: Number(t.count) }))}
       viewer={{ username: user.username, displayName: user.display_name, isAdmin: user.role === "admin", isMember: Boolean(user.is_member) }}
       myVotes={{}}
-      preview={{ roomId: v.roomId, banner: `${label} preview. Only the owner and admins can see this.` }}
+      preview={{ roomId: v.roomId, versionId: v.id, live: v.ownerId === user.id, banner: `${label} preview. Only the owner and admins can see this.` }}
     />
   );
 }

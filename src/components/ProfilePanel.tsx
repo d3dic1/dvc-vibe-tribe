@@ -2,14 +2,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import type { PublicRoom } from "@/lib/rooms";
-import { RoomGraphic } from "./RoomGraphic";
-import { SketchDefs } from "./Sketch";
-import { towerTiles, towerLift } from "./WorldMap";
+import { towerTiles } from "./world/layout";
+import { sound } from "./world/audio";
+import { openLabel, openStatus, hoursSummary } from "@/lib/hours";
+import { CardReveal, cardArt, loadCards, saveCards } from "./TradingCard";
 
 type Props = {
   room: PublicRoom;
   rooms: PublicRoom[];
   trails: { a: string; b: string; count: number }[];
+  postcard?: string | null;
   myVote: number;
   onVote: (v: -1 | 1) => void;
   onClose: () => void;
@@ -19,14 +21,38 @@ type Props = {
 
 type Tab = "story" | "work" | "updates" | "guestbook";
 
-export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onVisit, preview }: Props) {
+export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview }: Props) {
   const p = room.profile;
   const [tab, setTab] = useState<Tab>("story");
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const link = typeof window !== "undefined" ? `${window.location.origin}/p/${room.slug}` : `/p/${room.slug}`;
+  const [origin, setOrigin] = useState("");
+  useEffect(() => setOrigin(window.location.origin), []);
+  const link = `${origin}/p/${room.slug}`;
+  // worked out after mount: the server does not know the visitor's clock
+  const [hoursText, setHoursText] = useState<{ label: string; open: boolean; summary: string } | null>(null);
+  useEffect(() => {
+    if (!p.hours) return setHoursText(null);
+    const s = openStatus(p.hours);
+    const label = openLabel(s);
+    setHoursText(s && label ? { label, open: s.open, summary: hoursSummary(p.hours) } : null);
+  }, [p.hours]);
+  const [card, setCard] = useState<{ art: string | null; isNew: boolean } | null>(null);
+  const [hasCard, setHasCard] = useState(false);
+  useEffect(() => setHasCard(Boolean(loadCards()[room.id])), [room.id]);
+  async function collect() {
+    const store = loadCards();
+    if (store[room.id]) return setCard({ art: store[room.id].art, isNew: false });
+    const src = postcard ?? (room.hasImage ? `/api/rooms/image/${room.versionId}` : null);
+    let art: string | null = null;
+    if (src) art = await cardArt(src).catch(() => null);
+    store[room.id] = { art: art ?? "", at: new Date().toISOString() };
+    saveCards(store);
+    setHasCard(true);
+    setCard({ art, isNew: true });
+  }
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -68,7 +94,6 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
   }
 
   const tiles = towerTiles(room.net);
-  const lift = towerLift(room.net);
   const tabs: [Tab, string][] = [
     ["story", "Story"],
     ["work", "Featured work"],
@@ -105,18 +130,21 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
 
         <div className="profile-scroll">
           <section className="profile-hero">
-            <svg className="hero-room" viewBox={`-140 ${-100 - lift} 280 ${252 + lift}`} aria-hidden>
-              <SketchDefs />
-              <g transform={`translate(0,${-lift})`}>
-                <RoomGraphic spec={room.spec} imageUrl={room.hasImage ? `/api/rooms/image/${room.versionId}` : null} lift={lift} seed={room.versionId} accent={room.spec?.accent} />
-              </g>
-            </svg>
+            <figure className="postcard" aria-hidden>
+              {postcard ? <img src={postcard} alt="" /> : room.hasImage ? <img src={`/api/rooms/image/${room.versionId}`} alt="" className="contain" /> : <span className="postcard-blank" />}
+              <figcaption>
+                {towerTiles(room.net) > 1 ? `${towerTiles(room.net)}-tier island` : "Island"} at plot {room.gx}, {room.gy}
+              </figcaption>
+            </figure>
             <div className="hero-text">
               <h1>{p.name}</h1>
               <p className="who">
                 {[p.owner, p.location ?? p.country, p.category].filter(Boolean).join(", ")}
               </p>
               <p className="tagline">{p.tagline}</p>
+              {hoursText && (
+                <p className={`open-pill big${hoursText.open ? " is-open" : ""}`}>{hoursText.label}</p>
+              )}
               <div className="hero-actions">
                 <a className="lit" href={p.cta.url} target="_blank" rel="noopener noreferrer">
                   {p.cta.label}
@@ -125,6 +153,11 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
                   <a className="ghost" href={p.contact.url} target="_blank" rel="noopener noreferrer">
                     {p.contact.label}
                   </a>
+                )}
+                {!preview && (
+                  <button className="ghost card-btn" onClick={collect}>
+                    {hasCard ? "View card" : "Collect card"}
+                  </button>
                 )}
                 <div className="vote" role="group" aria-label="Vote">
                   <button aria-pressed={myVote === 1} onClick={() => onVote(1)} disabled={preview}>
@@ -136,9 +169,9 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
                 </div>
               </div>
               <p className="tower-read">
-                {room.net} net {Math.abs(room.net) === 1 ? "vote" : "votes"}, {tiles} {tiles === 1 ? "tile" : "tiles"} high.
+                {room.net} net {Math.abs(room.net) === 1 ? "vote" : "votes"}, {tiles} {tiles === 1 ? "tier" : "tiers"} high.
                 {" "}
-                {10 - (((room.net % 10) + 10) % 10)} more to grow.
+                {10 - (((room.net % 10) + 10) % 10)} more to rise a tier.
               </p>
             </div>
             {qr && <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} />}
@@ -146,7 +179,10 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
 
           <nav className="tabs" role="tablist">
             {tabs.map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => {
+                  setTab(k);
+                  sound.play("flip", 0.5);
+                }}>
                 {label}
                 {k === "updates" && room.updates.length > 0 && <span className="pip">{room.updates.length}</span>}
               </button>
@@ -198,6 +234,12 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
                     <div className="fact">
                       <dt>Based in</dt>
                       <dd>{p.location ?? p.country}</dd>
+                    </div>
+                  )}
+                  {hoursText && (
+                    <div className="fact">
+                      <dt>Hours</dt>
+                      <dd>{hoursText.summary}</dd>
                     </div>
                   )}
                   {p.availableForWork && (
@@ -276,6 +318,7 @@ export function ProfilePanel({ room, rooms, trails, myVote, onVote, onClose, onV
           <p className="portfolio-url">{link.replace(/^https?:\/\//, "")}</p>
         </div>
       </article>
+      {card && <CardReveal room={room} rooms={rooms} art={card.art} isNew={card.isNew} onClose={() => setCard(null)} />}
     </div>
   );
 }
