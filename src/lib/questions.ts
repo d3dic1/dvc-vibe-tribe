@@ -89,6 +89,9 @@ export async function askQuestion(input: { roomId: unknown; visitor: unknown; na
     "INSERT INTO questions (id, room_id, visitor, name, text, answer, answered_by, created_at, answered_at, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [id, roomId, visitor, name, text, instant, instant ? "profile" : null, t, instant ? t : null, instant ? 1 : 0],
   );
+  const { earn } = await import("./alive");
+  // one reward per island, so asking is worth it but spamming is not
+  await earn(visitor, "question", roomId);
   return { question: toQ((await q1<Row>("SELECT * FROM questions WHERE id = ?", [id]))!) };
 }
 

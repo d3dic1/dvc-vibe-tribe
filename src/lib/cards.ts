@@ -105,6 +105,8 @@ export async function collectCard(input: { roomId: unknown; visitor: unknown; na
   );
   const row = await q1<Row>(`SELECT ${COLS} FROM card_collects WHERE room_id = ? AND visitor = ? AND variant = ?`, [roomId, visitor, variant]);
   if (!row) throw new CardError("The card was not saved. Try again.");
+  const { earn } = await import("./alive");
+  await earn(visitor, "card", String(row.id));
   return facts(row, await ownerName(roomId));
 }
 

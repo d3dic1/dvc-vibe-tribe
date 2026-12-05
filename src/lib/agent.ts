@@ -163,13 +163,23 @@ export async function submit(user: User, versionId: string) {
   }
 }
 
-export async function launchUpdate(user: User, text: string, url?: string | null) {
+export async function launchUpdate(user: User, text: string, url?: string | null, at?: unknown) {
   const room = await roomForOwner(user.id);
   if (!room || room.gx == null) throw new AgentError("Your room needs to be approved and on the map before you post a launch.");
   const t = String(text ?? "").trim();
   if (t.length < 4 || t.length > 140) throw new AgentError("A launch update is 4 to 140 characters.");
-  const id = await postUpdate(room.id, t, url ? String(url).slice(0, 300) : null);
-  return { id, message: "Posted. A light rises over your room for the next 48 hours." };
+  let when: string | null = null;
+  if (at !== undefined && at !== null && at !== "") {
+    const ms = Date.parse(String(at));
+    if (!Number.isFinite(ms)) throw new AgentError("Give the launch time as a date and time, e.g. 2026-12-20T18:00:00Z.");
+    if (ms < Date.now() + 60_000) throw new AgentError("A scheduled launch needs to be at least a minute from now. Leave the time out to launch now.");
+    if (ms > Date.now() + 60 * 86400_000) throw new AgentError("Schedule a launch up to 60 days ahead.");
+    when = new Date(ms).toISOString();
+  }
+  const id = await postUpdate(room.id, t, url ? String(url).slice(0, 300) : null, when);
+  return when
+    ? { id, at: when, message: "Scheduled. Your island shows a countdown, visitors can ask to be reminded, and fireworks go up when it hits zero." }
+    : { id, message: "Posted. A light rises over your room for the next 48 hours." };
 }
 
 export const EXAMPLE = {

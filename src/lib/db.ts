@@ -162,6 +162,47 @@ const SCHEMA = [
     created_at TEXT NOT NULL,
     decided_at TEXT
   )`,
+  // the owner's spoken intro, played by the mainframe; it goes through review like any change
+  `CREATE TABLE IF NOT EXISTS intros (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    note TEXT,
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
+  )`,
+  // coins: earned by exploring, given to rooms or the Tribe Center jar (play money, never real)
+  `CREATE TABLE IF NOT EXISTS coin_earn (
+    visitor TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (visitor, reason, ref)
+  )`,
+  `CREATE TABLE IF NOT EXISTS donations (
+    id TEXT PRIMARY KEY,
+    room_id TEXT,
+    visitor TEXT NOT NULL,
+    name TEXT,
+    amount INTEGER NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    thanked_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_room ON donations(room_id, created_at)`,
+  // matchmaker bridges: owners who could help each other; a bridge is built once both say yes
+  `CREATE TABLE IF NOT EXISTS bridges (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    a_ok INTEGER NOT NULL DEFAULT 0,
+    b_ok INTEGER NOT NULL DEFAULT 0,
+    confirmed_at TEXT,
+    PRIMARY KEY (a, b)
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_trades_to ON trades(to_visitor, status)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_from ON trades(from_visitor, status)`,
   `CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at)`,
@@ -170,7 +211,7 @@ const SCHEMA = [
 ];
 
 /** bump when SCHEMA gains a table, so a long-running dev server re-applies it */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 /** columns added to tables that already exist; each one is skipped when it's there */
 const COLUMNS = [
   // walkable world: where each visitor stands and which character they picked
@@ -181,6 +222,10 @@ const COLUMNS = [
   // a card's art travels with it when it's traded; pin is its slot in the holder's tribe (1-5)
   "ALTER TABLE card_collects ADD COLUMN art TEXT",
   "ALTER TABLE card_collects ADD COLUMN pin INTEGER",
+  // a launch can be scheduled: a countdown shows until then
+  "ALTER TABLE updates ADD COLUMN at TEXT",
+  // owners online light a lantern on their island
+  "ALTER TABLE users ADD COLUMN last_seen TEXT",
 ];
 type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void>; v?: number } };
 const g = globalThis as G;
@@ -246,7 +291,7 @@ export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0
  * Shared moments in the world (a vote, a paper-plane note, a launch, an emote). The presence heartbeat
  * hands each visitor the ones they have not seen, so everyone on the map sees petals, planes and fireworks.
  */
-export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed" | "trade";
+export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed" | "trade" | "bell" | "wave" | "coins" | "thanks" | "jar" | "bridge";
 export async function logEvent(kind: WorldEventKind, roomId: string | null, actor: string | null, data: Record<string, unknown> = {}) {
   await run("INSERT INTO events (kind, room_id, actor, data, created_at) VALUES (?, ?, ?, ?, ?)", [kind, roomId, actor, JSON.stringify(data), now()]).catch(() => {});
   // keep a day of history at most

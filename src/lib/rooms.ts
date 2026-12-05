@@ -18,6 +18,10 @@ export type PublicRoom = {
   approvedAt: string | null;
   beacon: { text: string; url: string | null; at: string } | null;
   updates: { id: string; text: string; url: string | null; at: string }[];
+  /** the owner recorded a spoken intro that the mainframe plays */
+  hasIntro?: boolean;
+  /** a launch the owner scheduled: the island counts down to it */
+  launch?: { text: string; at: string } | null;
 };
 
 type VersionRow = {
@@ -58,9 +62,14 @@ export async function listPublicRooms(): Promise<PublicRoom[]> {
      ) GROUP BY room_id`,
   );
   const netBy = new Map(votes.map((v) => [v.room_id, Number(v.net)]));
+  // a scheduled launch counts down until its time, then behaves like any other launch
   const ups = await q<{ id: string; room_id: string; text: string; url: string | null; created_at: string }>(
-    "SELECT id, room_id, text, url, created_at FROM updates ORDER BY created_at DESC",
+    "SELECT id, room_id, text, url, COALESCE(at, created_at) AS created_at FROM updates WHERE COALESCE(at, created_at) <= ? ORDER BY created_at DESC",
+    [now()],
   );
+  const soon = await q<{ room_id: string; text: string; at: string }>("SELECT room_id, text, at FROM updates WHERE at > ? ORDER BY at", [now()]);
+  const { roomsWithIntro } = await import("./alive");
+  const intros = await roomsWithIntro();
   const cutoff = Date.now() - BEACON_HOURS * 3600_000;
   return rows.map((r) => {
     const mine = ups.filter((u) => u.room_id === r.room_id);
@@ -81,6 +90,11 @@ export async function listPublicRooms(): Promise<PublicRoom[]> {
           ? { text: latest.text, url: latest.url, at: latest.created_at }
           : null,
       updates: mine.slice(0, 6).map((u) => ({ id: u.id, text: u.text, url: u.url, at: u.created_at })),
+      hasIntro: intros.has(r.room_id),
+      launch: (() => {
+        const l = soon.find((s) => s.room_id === r.room_id);
+        return l ? { text: l.text, at: l.at } : null;
+      })(),
     };
   });
 }
@@ -352,15 +366,11 @@ export async function myVotes(userId: string) {
   return Object.fromEntries(rows.map((r) => [r.room_id, Number(r.value)]));
 }
 
-export async function postUpdate(roomId: string, text: string, url?: string | null) {
+export async function postUpdate(roomId: string, text: string, url?: string | null, at?: string | null) {
   const id = uid("upd_");
-  await run("INSERT INTO updates (id, room_id, text, url, created_at) VALUES (?, ?, ?, ?, ?)", [
-    id,
-    roomId,
-    text,
-    url ?? null,
-    now(),
-  ]);
-  await logEvent("launch", roomId, null, { text });
+  await run("INSERT INTO updates (id, room_id, text, url, created_at, at) VALUES (?, ?, ?, ?, ?, ?)", [id, roomId, text, url ?? null, now(), at ?? null]);
+  // a scheduled launch fires on everyone's map when its countdown ends; a launch now fires straight away
+  if (!at) await logEvent("launch", roomId, null, { text });
+  else await logEvent("launch", roomId, null, { text, at, scheduled: true });
   return id;
 }

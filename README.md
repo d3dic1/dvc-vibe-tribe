@@ -135,7 +135,7 @@ Built for the DollarVibeClub Solo Buildathon.
 
 | Check | Where |
 | --- | --- |
-| MCP | `POST /api/mcp/<link-token>` (personal URL from Your room) or `POST /api/mcp` with `Authorization: Bearer`. Stateless Streamable HTTP, JSON responses. Tools: `get_room_template`, `get_my_room`, `save_room_draft`, `upload_room_png`, `submit_for_review`, `post_launch_update`. |
+| MCP | `POST /api/mcp/<link-token>` (personal URL from Your room) or `POST /api/mcp` with `Authorization: Bearer`. Stateless Streamable HTTP, JSON responses. Tools: `get_room_template`, `get_my_room`, `save_room_draft`, `upload_room_png`, `submit_for_review`, `post_launch_update`, `write_room_card`, `list_visitor_questions`, `answer_visitor_question`. |
 | API key | `GET /api/v1/template`, `POST /api/v1/room/draft`, `POST /api/v1/room/image`, `POST /api/v1/room/submit`, `POST /api/v1/room/updates`, all with `Authorization: Bearer vt_api_...` |
 | PDF download | `GET /api/brief.pdf`: a 3-page personalised art sheet (footprint with pixel coordinates, light, palette, prop catalog, profile questions, how to send the room back). |
 | Transparent PNG upload | Your room → "Upload transparent PNG", or `POST /api/v1/room/image`, or the MCP tool. The server checks it is a square PNG with a real alpha channel, clear corners and a drawn room, and normalises it to 1024 x 1024. Blank guide: `GET /api/template.png`. |

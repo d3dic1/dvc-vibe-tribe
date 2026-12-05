@@ -110,10 +110,11 @@ const TOOLS = [
   },
   {
     name: "post_launch_update",
-    description: "Posts a short launch update for an approved room. A light rises over the room on the map for 48 hours.",
+    description:
+      "Posts a short launch update for an approved room. A light rises over the room on the map for 48 hours. Give 'at' (an ISO date and time, up to 60 days ahead) to schedule it instead: the island counts down, visitors can ask to be reminded, and fireworks go up at that moment.",
     inputSchema: {
       type: "object",
-      properties: { text: { type: "string", maxLength: 140 }, url: { type: "string" } },
+      properties: { text: { type: "string", maxLength: 140 }, url: { type: "string" }, at: { type: "string", description: "Optional launch time, e.g. 2026-12-20T18:00:00Z" } },
       required: ["text"],
       additionalProperties: false,
     },
@@ -232,7 +233,7 @@ async function callTool(name: string, args: Record<string, unknown>, user: NonNu
     case "submit_for_review":
       return submit(user, String(args.version_id ?? ""));
     case "post_launch_update":
-      return launchUpdate(user, String(args.text ?? ""), args.url ? String(args.url) : null);
+      return launchUpdate(user, String(args.text ?? ""), args.url ? String(args.url) : null, args.at);
     case "write_room_card": {
       const move = args.move_name || args.move_text ? { name: String(args.move_name ?? ""), text: String(args.move_text ?? "") } : undefined;
       return writeCard(user, { move, flavour: args.flavour ? String(args.flavour) : undefined }, base);
