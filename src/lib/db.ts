@@ -1,0 +1,150 @@
+import "server-only";
+import { createClient, type Client, type InValue } from "@libsql/client";
+import fs from "node:fs";
+import path from "node:path";
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    is_member INTEGER NOT NULL DEFAULT 0,
+    paid_at TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT,
+    key_hash TEXT UNIQUE NOT NULL,
+    prefix TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS connections (
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    agent TEXT,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind)
+  )`,
+  `CREATE TABLE IF NOT EXISTS rooms (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    slug TEXT UNIQUE NOT NULL,
+    gx INTEGER,
+    gy INTEGER,
+    approved_version_id TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS room_versions (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    source TEXT NOT NULL,
+    spec TEXT,
+    profile TEXT NOT NULL,
+    image BLOB,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    submitted_at TEXT,
+    reviewed_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS votes (
+    user_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY (user_id, room_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS vote_bonus (
+    room_id TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS updates (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    url TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS trails (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (a, b)
+  )`,
+  `CREATE TABLE IF NOT EXISTS presence (
+    visitor_id TEXT PRIMARY KEY,
+    room_id TEXT,
+    last_seen TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS guestbook (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_versions_room ON room_versions(room_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_versions_status ON room_versions(status)`,
+];
+
+type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void> } };
+const g = globalThis as G;
+
+function makeClient(): Client {
+  const url = process.env.DATABASE_URL ?? "file:data/vibetribe.db";
+  if (url.startsWith("file:")) {
+    const file = url.slice(5);
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  }
+  return createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN });
+}
+
+export async function getDb(): Promise<Client> {
+  if (!g.__vtDb) {
+    const client = makeClient();
+    const ready = (async () => {
+      for (const stmt of SCHEMA) await client.execute(stmt);
+      const { seedIfEmpty } = await import("./seed");
+      await seedIfEmpty(client);
+    })();
+    g.__vtDb = { client, ready };
+    ready.catch(() => {
+      g.__vtDb = undefined;
+    });
+  }
+  await g.__vtDb.ready;
+  return g.__vtDb.client;
+}
+
+export async function q<T = Record<string, unknown>>(sql: string, args: InValue[] = []): Promise<T[]> {
+  const db = await getDb();
+  const res = await db.execute({ sql, args });
+  return res.rows as unknown as T[];
+}
+
+export async function q1<T = Record<string, unknown>>(sql: string, args: InValue[] = []): Promise<T | null> {
+  const rows = await q<T>(sql, args);
+  return rows[0] ?? null;
+}
+
+export async function run(sql: string, args: InValue[] = []) {
+  const db = await getDb();
+  return db.execute({ sql, args });
+}
+
+export const now = () => new Date().toISOString();
+export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
