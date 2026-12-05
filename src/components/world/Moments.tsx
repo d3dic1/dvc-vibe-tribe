@@ -146,12 +146,12 @@ export function Moments({ rooms, listener, reduce }: { rooms: PublicRoom[]; list
     () =>
       fx.on((e: FxEvent) => {
         if (reduce && e.type !== "emote") return;
-        if (e.type === "petals") {
+        if (e.type === "petals" || e.type === "coins") {
           const r = byId.get(e.roomId);
           if (!r) return;
           const c = top(r);
           const rr = rng(Math.random() * 1e6);
-          const cols = ["#F7A6B8", "#FFD1DC", "#FFFFFF", "#FFC2D1", r.spec?.accent ?? "#FFB547"].map((x) => new THREE.Color(x));
+          const cols = (e.type === "coins" ? ["#FFD54A", "#F5B92E", "#FFE89A", "#E0A21B"] : ["#F7A6B8", "#FFD1DC", "#FFFFFF", "#FFC2D1", r.spec?.accent ?? "#FFB547"]).map((x) => new THREE.Color(x));
           for (let i = 0; i < 110; i++) {
             const a = rr() * Math.PI * 2;
             const sp = 0.6 + rr() * 1.8;

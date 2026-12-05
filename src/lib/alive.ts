@@ -2,17 +2,15 @@ import "server-only";
 import { q, q1, run, now, uid, logEvent } from "./db";
 import type { Profile, RoomSpec } from "./spec";
 import { PROP_CATALOG } from "./spec";
+import { AgentError } from "./agent";
 
 /**
  * The parts of the world that make people come back: island diaries, the owner's spoken intro,
  * owners' lanterns and the bell, coins for rooms and the Tribe Center jar, and matchmaker bridges.
  */
 
-export class AliveError extends Error {
-  constructor(message: string, public status = 400) {
-    super(message);
-  }
-}
+/** errors the person can fix; session routes show them as they are */
+export class AliveError extends AgentError {}
 
 const cleanName = (v: unknown) => (typeof v === "string" ? v.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 24) || null : null);
 const short = (v: string) => v.slice(0, 8);

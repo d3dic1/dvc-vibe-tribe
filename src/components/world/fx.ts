@@ -15,6 +15,8 @@ export const EMOTE_ANIM: Record<Emote, Anim> = { wave: "interact-left", cheer: "
 
 export type FxEvent =
   | { type: "petals"; roomId: string }
+  /** coins given to a room: a shower of gold */
+  | { type: "coins"; roomId: string }
   | { type: "plane"; roomId: string; from: [number, number] | null; mine: boolean }
   | { type: "firework"; roomId: string }
   | { type: "emote"; actor: string; emote: Emote }

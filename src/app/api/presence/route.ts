@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { q, q1, run, now, logEvent } from "@/lib/db";
+import { currentUser } from "@/lib/auth";
+import { ownerSeen, ownersOnline } from "@/lib/alive";
 
 const EMOTES = ["wave", "cheer", "yes", "sit"];
 
@@ -26,6 +28,9 @@ export async function POST(req: Request) {
       ],
     );
   }
+  // a signed-in owner on the map or in Your room lights the lantern on their island
+  const user = await currentUser().catch(() => null);
+  if (user) await ownerSeen(user.id);
   if (visitor && typeof body.emote === "string" && EMOTES.includes(body.emote)) await logEvent("emote", null, visitor.slice(0, 8), { emote: body.emote });
 
   // shared moments since this visitor last asked; the first call only learns where the log ends
@@ -60,6 +65,7 @@ export async function POST(req: Request) {
     cursor,
     events,
     quiet: Number(busy?.n ?? 0) === 0,
+    owners: await ownersOnline(),
     // ids are hashed-short so visitors never see each other's raw ids
     others: others.map((o) => ({ id: o.visitor_id.slice(0, 8), x: o.x, z: o.z, avatar: o.avatar ?? "casual-m", name: o.name })),
   });

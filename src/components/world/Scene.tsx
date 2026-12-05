@@ -34,6 +34,7 @@ import { SunRays } from "./SunRays";
 import { SkyEvents } from "./SkyEvents";
 import { fx, EMOTES, EMOTE_ANIM, type Emote, type TimeMode } from "./fx";
 import { spotsFor, meet, type Spot, type Activity } from "./villagerLife";
+import { CommunityJar, JarBalloons, LaunchCountdowns, MatchBridges, OwnerLanterns, QuoteBirds, Seasons, SkyLanterns, SwapSign, type Life as LiveLayer } from "./Alive";
 import { AMB_KINDS, type AmbKind } from "./audio";
 
 export type Other = { id: string; x: number; z: number; avatar: string; name: string | null };
@@ -106,6 +107,10 @@ type Props = {
   agents?: Record<string, AgentWork>;
   /** the landing page's route: the airship flies it as the page scrolls (see landing.ts) */
   landingStops?: LandingStop[] | null;
+  /** the living layer: owners online, matchmaker bridges, the jar, swap day */
+  life?: LiveLayer;
+  onJar?: () => void;
+  onSwap?: (roomId: string) => void;
 };
 
 export type CamMode = "follow" | "room" | "free" | "overview";
@@ -444,6 +449,9 @@ function World(props: Props & { quality: Quality }) {
 
   /* ---------- camera ---------- */
   const bounds = useMemo(() => walk.bounds(), [walk]);
+  const focusRoomObj = props.focusId ? (rooms.find((r) => r.id === props.focusId) ?? null) : null;
+  const swapId = focusRoomObj ? props.life?.swap.get(focusRoomObj.id) : undefined;
+  const swapPartnerObj = swapId ? (rooms.find((r) => r.id === swapId) ?? null) : null;
   const raysAt = useMemo((): [number, number] => [bounds.cx, bounds.cz], [bounds]);
   const overviewDist = useCallback(() => {
     const aspect = size.width / Math.max(1, size.height);
@@ -1431,6 +1439,19 @@ function World(props: Props & { quality: Quality }) {
         <LampGlow />
         <Fireflies spots={fireflySpots} reduce={reduce} />
         <Moments rooms={rooms} listener={listener} reduce={reduce} />
+        <Seasons center={[bounds.cx, bounds.cz]} radius={bounds.r + 6} reduce={reduce} />
+        <LaunchCountdowns rooms={rooms} />
+        {props.life && (
+          <>
+            <OwnerLanterns rooms={rooms} owners={props.life.owners} />
+            <MatchBridges rooms={rooms} bridges={props.life.bridges} focusId={props.focusId} hoverId={props.hoverId} />
+            {props.onJar && <CommunityJar jar={props.life.jar} onOpen={props.onJar} />}
+            {props.life.jar?.unlocked.includes("lanterns") && <SkyLanterns center={[bounds.cx, bounds.cz]} radius={bounds.r} reduce={reduce} />}
+            {props.life.jar?.unlocked.includes("balloons") && <JarBalloons center={[bounds.cx, bounds.cz]} radius={bounds.r} />}
+            {focusRoomObj && <QuoteBirds room={focusRoomObj} />}
+            {focusRoomObj && swapPartnerObj && props.onSwap && props.cinemaKey === 0 && <SwapSign room={focusRoomObj} partner={swapPartnerObj} onGo={props.onSwap} />}
+          </>
+        )}
         <Others others={props.others} walk={walk} onVisitor={props.onVisitor} />
         <Villagers count={props.npcCount} walk={walk} rooms={rooms} avoid={props.avatar} reduce={reduce} />
         <ReadySignal onReady={onReadyAll} />

@@ -68,7 +68,7 @@ export function template(base: string) {
     options: { floorPatterns: FLOOR_PATTERNS, screenModes: SCREEN_MODES, motions: MOTIONS, signStyles: SIGN_STYLES, walls: WALLS },
     coordinates:
       "Props sit on a 4 x 4 grid. u runs from the back-right wall (0) to the front-left edge (4); v runs from the back-left wall (0) to the front-right edge (4). Keep the mainframe pad clear: u 2.95-3.8, v 0.12-0.74. Desks and counters raise monitors, laptops, phones, clocks, globes and bottles placed on them.",
-    profileAsks: "Ask the owner for the story, audience, problem, price, location, a dated user or sales count, featured work, contact details and opening hours with their time zone.",
+    profileAsks: "Ask the owner for the story, audience, problem, price, location, a dated user or sales count, featured work, contact details and opening hours with their time zone. If they have them, also ask for a demo link visitors can try in the room and up to three real customer quotes (never invent quotes).",
     artSheetPdf: `${base}/api/brief.pdf`,
     pngTemplate: `${base}/api/template.png`,
     example: EXAMPLE,

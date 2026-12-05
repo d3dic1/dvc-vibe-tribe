@@ -93,6 +93,39 @@ Built for the DollarVibeClub Solo Buildathon.
   of cards. Tap another visitor on the map to see their tribe, then ask for one of those cards in return for one of
   yours, or just give them a card. They get the offer at once and can take it or turn it down within a day. The
   card itself changes hands with its serial number, edition, signature and art, so a No. 1 stays a No. 1.
+- **Owners' lanterns and the bell.** While an owner is on Vibe Tribe, a paper lantern floats over their island
+  and their profile says so. Visitors can ring the bell; the owner gets a card on their map and can wave back,
+  and the wave reaches that visitor wherever they are.
+- **Coins, supporters and the community jar.** Visitors earn coins by exploring: 5 for each new stamp, 10 for each
+  card, 3 for a first question on an island, 5 for each day they come back. They give them to islands from the
+  profile's Support tab, with a note for the supporter wall, and a shower of gold falls over the island for
+  everyone on the map. Owners thank supporters from Your room and the thank-you reaches them on the map. The
+  passport's Coins page shows what you earned and where it went. Spare coins go in the jar at Tribe Center:
+  at 100 sky lanterns rise over the map every evening, at 400 hot air balloons drift between the islands.
+  Nothing is bought; coins only come from exploring.
+- **Matchmaker bridges.** The map spots islands with something in common and draws a dashed arc between them
+  with the reason ("both build with AI") when you look at one. Owners see their matches in Your room; when both
+  say yes, it becomes a glowing gold bridge for everyone.
+- **Island swap day.** Each day the map pairs the islands up, the same for every visitor. A signpost on each
+  island points at its partner for the day, and the profile suggests the visit.
+- **Launch countdowns.** Owners (or their agents, with `post_launch_update` and an `at` time) can schedule a
+  launch up to 60 days ahead. The island shows a countdown and a rocket on its pad, visitors can tap Remind me,
+  and at zero the rocket lifts off with fireworks. A reminder that went off while you were away greets you
+  when you come back.
+- **The talking mainframe.** Owners record up to 30 seconds in Your room (or upload a file). An admin listens
+  and approves it in the review queue; then it plays when a visitor walks up to the mainframe, and the profile
+  gets a play button.
+- **Try it in the room.** A profile can carry a demo link: YouTube links play in place, other sites open in a
+  frame, with a link out when a site doesn't allow frames.
+- **Testimonials and paper birds.** Owners can add up to three real customer quotes. They show in the profile
+  and fly as paper birds around the island you're looking at; tap one to read it. Islands without quotes fly
+  their latest guestbook notes instead.
+- **Island diaries.** Every island keeps a diary, written from its approved versions: the day it opened, what
+  was added or moved with each change, and its launches.
+- **Seasons.** Snow in winter, blossom in spring, drifting seeds in summer and falling leaves in autumn, by the
+  real month (`?season=spring` to preview another).
+- **Watching your agent build.** In the live preview, each new draft is narrated as it assembles: the floor, the
+  walls, the pieces placed and cleared, the sign, then the profile.
 - **Ask the island.** Visitors ask an owner a question from the profile. If the profile already says it (price,
   location, hours, how to reach them, skills, traction) the island answers at once, privately. Anything else waits
   for the owner, who answers in Your room, or for their agent over MCP (`list_visitor_questions`,
@@ -230,6 +263,9 @@ City Kit Commercial, RPG Audio, Interface Sounds, Impact Sounds and Music Jingle
 - `src/components/TradingCard.tsx`: collectible island cards, the flip reveal and the PNG export
 - `src/lib/cards.ts`: card collects, serials, editions and signatures
 - `src/lib/trades.ts`, `src/components/TradeUI.tsx`: tribe pins and card trades between visitors
+- `src/lib/alive.ts`: diaries, spoken intros, owners online and the bell, coins, the jar, matchmaker bridges
+- `src/components/IslandLife.tsx`, `CommunityJar.tsx`, `StudioLife.tsx`, `world/Alive.tsx`: their screens and 3D pieces
+- `src/lib/swap.ts`: the daily swap-day pairing
 - `src/lib/questions.ts`: Ask the island, instant profile answers and the Q&A board
 - `src/lib/hours.ts`: opening hours in the owner's time zone, labelled in the visitor's
 - `src/components/ProfilePanel.tsx`: the full-width profile with votes, share link, QR code and guestbook

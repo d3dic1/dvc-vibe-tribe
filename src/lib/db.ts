@@ -271,7 +271,8 @@ export async function getDb(): Promise<Client> {
 export async function q<T = Record<string, unknown>>(sql: string, args: InValue[] = []): Promise<T[]> {
   const db = await getDb();
   const res = await db.execute({ sql, args });
-  return res.rows as unknown as T[];
+  // plain objects, so rows can go straight from a server component to a client one
+  return res.rows.map((row) => Object.fromEntries(res.columns.map((c, i) => [c, row[i]]))) as unknown as T[];
 }
 
 export async function q1<T = Record<string, unknown>>(sql: string, args: InValue[] = []): Promise<T | null> {

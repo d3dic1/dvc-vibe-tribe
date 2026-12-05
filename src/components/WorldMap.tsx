@@ -19,6 +19,10 @@ import { fx, TIME_MODES, type Emote, type TimeMode, type WeatherMode } from "./w
 import { openStatus, openLabel, type OpenStatus } from "@/lib/hours";
 import { TradeOffer, VisitorTribe, type TradeView } from "./TradeUI";
 import { refreshCards } from "./TradingCard";
+import { loadReminders, saveReminders } from "./IslandLife";
+import { swapPartners } from "@/lib/swap";
+import type { BridgeView } from "@/lib/alive";
+import { BellCall, JarDialog, CoinsBurst, type JarState } from "./CommunityJar";
 import { Passport, StampFlash, NoteComposer, EmoteTray, PhotoMode, loadVisits, saveVisits, type Visits } from "./WorldExtras";
 import { Landing, type Boarding } from "./Landing";
 import { landing, type LandingStop } from "./world/landing";
@@ -27,7 +31,7 @@ import { useRouter } from "next/navigation";
 
 const Scene = dynamic(() => import("./world/Scene"), { ssr: false });
 
-export type Viewer = { username: string; displayName: string | null; isAdmin: boolean; isMember: boolean } | null;
+export type Viewer = { username: string; displayName: string | null; isAdmin: boolean; isMember: boolean; /** their own island, if it's on the map */ roomId?: string | null } | null;
 
 type Props = {
   rooms: PublicRoom[];
@@ -93,6 +97,13 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   /** card trading: whose tribe is open, and an offer waiting for an answer */
   const [tribeOf, setTribeOf] = useState<string | null>(null);
   const [offer, setOffer] = useState<TradeView | null>(null);
+  /** owners online right now (their lanterns are lit), and a visitor ringing your bell */
+  const [owners, setOwners] = useState<string[]>([]);
+  const [bell, setBell] = useState<{ to: string; name: string | null; key: number } | null>(null);
+  const [bridgeList, setBridgeList] = useState<BridgeView[]>([]);
+  const [jar, setJar] = useState<JarState | null>(null);
+  const [jarOpen, setJarOpen] = useState(false);
+  const [coinsBurst, setCoinsBurst] = useState<{ amount: number; key: number } | null>(null);
   const [online, setOnline] = useState<number | null>(null);
   const [others, setOthers] = useState<Other[]>([]);
   const [tour, setTour] = useState<{ i: number } | null>(null);
@@ -237,12 +248,15 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
       const v = j.versions?.[0];
       if (!v || v.id === current || v.roomId !== preview.roomId) return;
       current = v.id;
+      const before = roomsRef.current.find((x) => x.id === v.roomId);
       setRooms((rs) => rs.map((x) => (x.id === v.roomId ? { ...x, versionId: v.id, spec: v.spec ?? x.spec, profile: v.profile, hasImage: v.hasImage } : x)));
       setBuilds((b) => ({ ...b, [v.roomId]: (b[v.roomId] ?? 0) + 1 }));
-      setLiveNote("Your agent saved a new draft. Building it now.");
       sound.play("grow", 0.5);
       window.history.replaceState({}, "", `/preview/${v.id}`);
-      setTimeout(() => !stop && setLiveNote(null), 4500);
+      // narrate the build, one step at a time, as the island assembles itself
+      const steps = buildSteps(before ?? null, v.spec ?? null, v.profile, v.hasImage);
+      steps.forEach((line, i) => setTimeout(() => !stop && setLiveNote(line), i * 1300));
+      setTimeout(() => !stop && setLiveNote(null), steps.length * 1300 + 2500);
     };
     const t = setInterval(tick, 3000);
     return () => {
@@ -564,6 +578,11 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           setVisits(v);
           setStampFlash({ id, date: v[id], key: Date.now() });
           setTimeout(() => sound.play("stamp", 0.9), 260);
+          // a new stamp earns coins
+          fetch("/api/coins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stamp", visitor: visitorId(), roomId: id }) })
+            .then((r) => r.json())
+            .then((j) => j.earned > 0 && setTimeout(() => setCoinsBurst({ amount: j.earned, key: Date.now() }), 1400))
+            .catch(() => {});
         }
       }
     },
@@ -595,6 +614,17 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   const cursor = useRef<number | null>(null);
   const emoteQueue = useRef<Emote | null>(null);
   const beatRef = useRef<() => void>(() => {});
+  const viewerRoomRef = useRef(viewer?.roomId ?? null);
+  const loadJar = useCallback(async () => {
+    const j = await fetch("/api/jar").then((r) => r.json()).catch(() => null);
+    if (j) setJar(j);
+  }, []);
+  const loadBridges = useCallback(async () => {
+    const j = await fetch("/api/bridges").then((r) => r.json()).catch(() => null);
+    if (Array.isArray(j?.bridges)) setBridgeList(j.bridges);
+  }, []);
+  const loadJarRef = useRef(loadJar);
+  const loadBridgesRef = useRef(loadBridges);
   /** offers someone made you: shown one at a time, oldest first */
   const checkOffers = useCallback(async () => {
     const j = await fetch(`/api/trades?visitor=${encodeURIComponent(visitorId())}`)
@@ -634,11 +664,33 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
         setOnline(j.online);
         setOthers(Array.isArray(j.others) ? j.others.filter((o: Other) => typeof o.x === "number") : []);
         setQuiet(Boolean(j.quiet));
+        if (Array.isArray(j.owners)) setOwners((o) => (o.join() === j.owners.join() ? o : j.owners));
         // shared moments from everyone else on the map
         for (const e of Array.isArray(j.events) ? j.events : []) {
           if (e.actor && e.actor === me) continue;
           if (e.kind === "vote" && e.roomId) fx.emit({ type: "petals", roomId: e.roomId });
-          if (e.kind === "launch" && e.roomId) fx.emit({ type: "firework", roomId: e.roomId });
+          if (e.kind === "launch" && e.roomId && !e.data?.scheduled) fx.emit({ type: "firework", roomId: e.roomId });
+          // someone rang your bell: you can wave back
+          if (e.kind === "bell" && e.roomId && e.roomId === viewerRoomRef.current && e.actor) {
+            sound.play("glass", 0.9);
+            setBell({ to: e.actor, name: typeof e.data?.name === "string" ? e.data.name : null, key: Date.now() });
+          }
+          if ((e.kind === "wave" || e.kind === "thanks") && e.data?.to === me && e.roomId) {
+            const r = roomsRef.current.find((x) => x.id === e.roomId);
+            const who = r?.profile.owner?.split(" ")[0] || (typeof e.data?.name === "string" && e.data.name) || "The owner";
+            fx.emit({ type: "petals", roomId: e.roomId });
+            sound.play("chime", 0.6);
+            setToast(e.kind === "wave" ? `${who} waved back from ${r?.profile.name ?? "their island"}.` : `${who} said thank you for your coins.`);
+          }
+          if (e.kind === "coins" && e.roomId) fx.emit({ type: "coins", roomId: e.roomId });
+          if (e.kind === "jar") {
+            loadJarRef.current();
+            if (e.data?.unlocked) {
+              sound.play("chime", 0.8);
+              setToast(e.data.unlocked === "lanterns" ? "The Tribe Center jar hit 100 coins. Sky lanterns now rise over the map every evening." : "The jar hit 400 coins. Hot air balloons now drift between the islands.");
+            }
+          }
+          if (e.kind === "bridge") loadBridgesRef.current();
           if (e.kind === "note" && e.roomId) fx.emit({ type: "plane", roomId: e.roomId, from: typeof e.data?.x === "number" && typeof e.data?.z === "number" ? [e.data.x, e.data.z] : null, mine: false });
           if (e.kind === "emote" && e.actor && typeof e.data?.emote === "string") fx.emit({ type: "emote", actor: e.actor, emote: e.data.emote });
           if ((e.kind === "raise" || e.kind === "rebuild") && e.roomId) liveRoomRef.current(e.roomId, e.kind);
@@ -680,6 +732,14 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
       } catch {}
     };
     beatRef.current = beat;
+    // stamps from before coins existed still earn them (each island pays once, on the server)
+    if (!sessionStorage.getItem("vt_stamp_coins")) {
+      sessionStorage.setItem("vt_stamp_coins", "1");
+      for (const id of Object.keys(loadVisits()).slice(0, 60))
+        fetch("/api/coins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stamp", visitor: visitorId(), roomId: id }) }).catch(() => {});
+    }
+    loadJarRef.current();
+    loadBridgesRef.current();
     beat();
     const t = setInterval(beat, 2500);
     return () => {
@@ -710,6 +770,66 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     setToast(`Your note is flying to ${r ? `${r.profile.name}’s` : "their"} mailbox.`);
     return null;
   }
+
+  /* ---------- scheduled launches: fireworks at zero, and the reminders you set ---------- */
+  useEffect(() => {
+    if (preview) return;
+    const fired = new Set<string>();
+    const check = (first: boolean) => {
+      const now = Date.now();
+      const rem = loadReminders();
+      let changed = false;
+      for (const r of roomsRef.current) {
+        if (!r.launch || fired.has(r.id)) continue;
+        const at = Date.parse(r.launch.at);
+        if (at > now) continue;
+        fired.add(r.id);
+        // it went off a while ago: only the reminder is news
+        if (now - at < 10 * 60_000) for (let i = 0; i < 4; i++) setTimeout(() => fx.emit({ type: "firework", roomId: r.id }), i * 700);
+        if (rem[r.id]) {
+          setToast(first && now - at > 60_000 ? `${r.profile.name} launched while you were away: ${rem[r.id].text}` : `${r.profile.name} just launched: ${rem[r.id].text}`);
+          sound.play("chime", 0.7);
+          delete rem[r.id];
+          changed = true;
+        }
+      }
+      for (const id of Object.keys(rem)) if (Date.parse(rem[id].at) < now - 864e5 * 7) (delete rem[id], (changed = true));
+      if (changed) saveReminders(rem);
+    };
+    const t0 = setTimeout(() => check(true), 3000);
+    const t = setInterval(() => check(false), 1000);
+    return () => {
+      clearTimeout(t0);
+      clearInterval(t);
+    };
+  }, [preview]);
+
+  useEffect(() => {
+    if (!coinsBurst) return;
+    const t = setTimeout(() => setCoinsBurst(null), 2600);
+    return () => clearTimeout(t);
+  }, [coinsBurst]);
+
+  /* ---------- the talking mainframe: walk up and the owner says hello, once per visit ---------- */
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  const heard = useRef(new Set<string>());
+  const voice = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (!near || preview || cinema || sound.muted || heard.current.has(near)) return;
+    const r = byId.get(near);
+    if (!r?.hasIntro) return;
+    heard.current.add(near);
+    voice.current?.pause();
+    const a = new Audio(`/api/intro?room=${encodeURIComponent(near)}`);
+    a.volume = Math.max(0.2, sound.sfxVolume);
+    a.onended = () => setSpeaking(null);
+    voice.current = a;
+    a.play().then(() => setSpeaking(near)).catch(() => setSpeaking(null));
+  }, [near, byId, preview, cinema]);
+  useEffect(() => () => voice.current?.pause(), []);
+
+  const swap = useMemo(() => swapPartners(rooms.map((r) => r.id)), [rooms]);
+  const life = useMemo(() => ({ owners, bridges: bridgeList, jar, swap }), [owners, bridgeList, jar, swap]);
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
@@ -935,8 +1055,11 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           onQuest={(id) => flyTo(id)}
           guideBird={guide.ready && Boolean(guide.state?.started) && !guide.state?.hidden && !guide.finished}
           lantern={lantern}
-          frozen={Boolean(profile || tribeOf || offer || searchOpen || picking || cinema || passport || noteFor || (landingOn && !boarded))}
+          frozen={Boolean(profile || jarOpen || tribeOf || offer || searchOpen || picking || cinema || passport || noteFor || (landingOn && !boarded))}
           agents={agents}
+          life={preview ? undefined : life}
+          onJar={preview ? undefined : () => setJarOpen(true)}
+          onSwap={(id) => flyTo(id)}
           landingStops={landingStops}
           start={start}
           apiRef={api}
@@ -1401,6 +1524,41 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
         </div>
       )}
 
+      {speaking && byId.get(speaking) && (
+        <div className="speaking" role="status">
+          <span className="intro-wave on" aria-hidden>
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          {byId.get(speaking)!.profile.owner?.split(" ")[0] ?? byId.get(speaking)!.profile.name} is saying hello
+          <button
+            className="ghost small"
+            onClick={() => {
+              voice.current?.pause();
+              setSpeaking(null);
+            }}
+          >
+            Stop
+          </button>
+        </div>
+      )}
+      {coinsBurst && <CoinsBurst key={coinsBurst.key} amount={coinsBurst.amount} />}
+      {bell && (
+        <BellCall
+          key={bell.key}
+          name={bell.name}
+          onClose={() => setBell(null)}
+          onWave={async () => {
+            const r = await fetch("/api/bell", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "wave", to: bell.to }) }).catch(() => null);
+            if (r?.ok && viewer?.roomId) fx.emit({ type: "petals", roomId: viewer.roomId });
+            return Boolean(r?.ok);
+          }}
+        />
+      )}
+      {jarOpen && <JarDialog jar={jar} onClose={() => setJarOpen(false)} onGiven={loadJar} />}
+
       {stampFlash && byId.get(stampFlash.id) && (
         <StampFlash key={stampFlash.key} room={byId.get(stampFlash.id)!} date={stampFlash.date} count={rooms.filter((r) => visits[r.id]).length} total={rooms.length} />
       )}
@@ -1446,6 +1604,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           trails={trails}
           postcard={postcard}
           weather={weatherMap[profileRoom.id] ?? null}
+          ownerOnline={owners.includes(profileRoom.id) && viewer?.roomId !== profileRoom.id}
           myVote={votes[profileRoom.id] ?? 0}
           onVote={(v) => vote(profileRoom.id, v)}
           onClose={closeProfile}
@@ -1527,4 +1686,26 @@ function CharacterPicker({ current, name, onPick, onClose, first }: { current: s
       </form>
     </div>
   );
+}
+
+/** what changed between two drafts, told as the steps the island builds in */
+function buildSteps(prev: PublicRoom | null, spec: PublicRoom["spec"], profile: PublicRoom["profile"], hasImage: boolean): string[] {
+  const out = ["Your agent saved a new draft. Building it now."];
+  const was = prev?.spec ?? null;
+  if (hasImage && !spec) return [...out, "Hanging your uploaded picture on the island.", "Done. Take a walk around it."];
+  if (spec) {
+    if (!was || was.floor.pattern !== spec.floor.pattern || was.floor.tone !== spec.floor.tone) out.push(`Laying a ${spec.floor.pattern.replace(/-/g, " ")} floor.`);
+    if (!was || was.walls.back !== spec.walls.back || was.walls.tone !== spec.walls.tone) out.push(`Raising the ${spec.walls.back.replace(/-/g, " ")} walls${spec.walls.window ? " with a window" : ""}.`);
+    const names = (ps: { kind: string }[]) => ps.map((p) => p.kind);
+    const now = names(spec.props);
+    const then = was ? names(was.props) : [];
+    const added = now.filter((k) => { const i = then.indexOf(k); if (i >= 0) { then.splice(i, 1); return false; } return true; });
+    if (added.length) out.push(`Placing ${added.length === 1 ? "a" : added.length} ${[...new Set(added)].slice(0, 4).map((k) => k.replace(/[-_]/g, " ")).join(", ")}.`);
+    if (then.length) out.push(`Clearing away ${then.length} old ${then.length === 1 ? "piece" : "pieces"}.`);
+    if (spec.sign && (!was?.sign || was.sign.text !== spec.sign.text)) out.push(`Painting the sign: "${spec.sign.text}".`);
+    if (!was || was.accent !== spec.accent) out.push("Picking up your brand colour on the trims.");
+  }
+  if (!prev || prev.profile.tagline !== profile.tagline || prev.profile.story !== profile.story) out.push(`Writing the profile for ${profile.name}.`);
+  out.push("Done. Take a walk around it.");
+  return out;
 }

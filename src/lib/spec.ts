@@ -149,6 +149,23 @@ export const ProfileSchema = z.object({
     })
     .optional()
     .describe("When the owner is around to reply. Each island shows Open now, or when it is back, in the visitor's own time zone."),
+  demo: z
+    .object({
+      url: z.string().url().max(300).describe("A page visitors can try inside the room: the app itself, a demo, or a YouTube video link"),
+      label: z.string().max(30).optional().describe("Button text, e.g. 'Try the timer'"),
+    })
+    .optional()
+    .describe("A demo that plays inside the room. YouTube links play as video; other sites open in a frame, with a link out if they don't allow it."),
+  testimonials: z
+    .array(
+      z.object({
+        quote: z.string().min(8).max(160).describe("What a real customer or viewer said, word for word"),
+        who: z.string().min(2).max(50).describe("Who said it, e.g. 'Sam, freelance designer'"),
+      }),
+    )
+    .max(3)
+    .optional()
+    .describe("Up to three real quotes from customers. They fly around the island as paper birds. Only use quotes the owner gives you."),
   card: z
     .object({
       move: z

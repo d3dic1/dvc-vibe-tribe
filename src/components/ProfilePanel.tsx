@@ -7,6 +7,8 @@ import { sound } from "./world/audio";
 import { openLabel, openStatus, hoursSummary } from "@/lib/hours";
 import { CardReveal, VARIANT_INFO, cardArt, cardKey, cardsOf, loadCards, registerCard, saveCards, variantNow, type CardEntry, type Variant } from "./TradingCard";
 import type { IslandWeather } from "@/lib/weather";
+import { DemoTab, DiaryTab, IntroButton, LaunchSoon, OwnerBell, SupportTab, Testimonials } from "./IslandLife";
+import { swapPartners } from "@/lib/swap";
 
 type Props = {
   room: PublicRoom;
@@ -20,11 +22,13 @@ type Props = {
   preview?: boolean;
   /** the real weather at the owner's, for snow and storm cards */
   weather?: IslandWeather | null;
+  /** the owner is on Vibe Tribe right now: their lantern is lit and the bell rings */
+  ownerOnline?: boolean;
 };
 
-type Tab = "story" | "work" | "updates" | "ask" | "guestbook";
+type Tab = "story" | "work" | "demo" | "updates" | "diary" | "ask" | "guestbook" | "support";
 
-export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview, weather }: Props) {
+export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview, weather, ownerOnline }: Props) {
   const p = room.profile;
   const [tab, setTab] = useState<Tab>("story");
   const [copied, setCopied] = useState(false);
@@ -114,10 +118,17 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
   const tabs: [Tab, string][] = [
     ["story", "Story"],
     ["work", "Featured work"],
+    ...(p.demo ? ([["demo", "Try it"]] as [Tab, string][]) : []),
     ["updates", "Updates"],
+    ["diary", "Diary"],
     ["ask", `Ask ${p.owner?.split(" ")[0] ?? "them"}`],
     ["guestbook", "Guestbook"],
+    ["support", "Support"],
   ];
+  const swapWith = useMemo(() => {
+    const id = swapPartners(rooms.map((r) => r.id)).get(room.id);
+    return id ? rooms.find((r) => r.id === id) ?? null : null;
+  }, [rooms, room.id]);
 
   return (
     <div className="profile-wrap" role="dialog" aria-modal="true" aria-label={`${p.name} profile`} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -160,6 +171,8 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                 {[p.owner, p.location ?? p.country, p.category].filter(Boolean).join(", ")}
               </p>
               <p className="tagline">{p.tagline}</p>
+              <OwnerBell room={room} online={Boolean(ownerOnline)} disabled={preview} />
+              <LaunchSoon room={room} disabled={preview} />
               {hoursText && (
                 <p className={`open-pill big${hoursText.open ? " is-open" : ""}`}>{hoursText.label}</p>
               )}
@@ -172,6 +185,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                     {p.contact.label}
                   </a>
                 )}
+                <IntroButton room={room} />
                 {!preview && (
                   <button className="ghost card-btn" onClick={collect}>
                     {hasThis ? "View card" : variant === "day" ? "Collect card" : `Collect the ${VARIANT_INFO[variant].name.toLowerCase()} card`}
@@ -221,6 +235,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                       ))}
                     </ul>
                   )}
+                  <Testimonials room={room} />
                 </div>
                 <dl className="facts">
                   {p.stat && (
@@ -315,10 +330,24 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
               ) : (
                 <p className="empty">No launches yet. When {p.name} posts one, a light rises over the room for 48 hours.</p>
               ))}
+            {tab === "demo" && <DemoTab room={room} />}
+            {tab === "diary" && <DiaryTab room={room} />}
+            {tab === "support" && <SupportTab room={room} disabled={preview} />}
             {tab === "ask" && <AskIsland room={room} disabled={preview} />}
             {tab === "guestbook" && <Guestbook roomId={room.id} disabled={preview} />}
           </div>
 
+          {swapWith && !preview && (
+            <section className="swap-card">
+              <h2>Swap day</h2>
+              <p>
+                Today {p.name} is paired with <b>{swapWith.profile.name}</b>. Their visitors get pointed here, and the signpost on this island points there.
+              </p>
+              <button className="ghost small" onClick={() => onVisit(swapWith.slug)}>
+                Visit {swapWith.profile.name}
+              </button>
+            </section>
+          )}
           {neighbours.length > 0 && !preview && (
             <section className="neighbours">
               <h2>Neighbours worth meeting</h2>

@@ -5,6 +5,7 @@ import { rng } from "./world/layout";
 import { EMOTES, type Emote } from "./world/fx";
 import { sound } from "./world/audio";
 import { Card, CardReveal, VARIANTS, VARIANT_INFO, cardKey, cardsOf, loadCards, pinCard, refreshCards, visitor, type CardEntry, type CardStore } from "./TradingCard";
+import { useWallet } from "./CommunityJar";
 import type { TradeView } from "./TradeUI";
 
 /* ======================================================================
@@ -103,7 +104,7 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
   const got = rooms.filter((r) => visits[r.id]).length;
   const first = Object.values(visits).sort()[0];
   const done = got === rooms.length && rooms.length > 0;
-  const [page, setPage] = useState<"stamps" | "cards">("stamps");
+  const [page, setPage] = useState<"stamps" | "cards" | "coins">("stamps");
   const [cards, setCards] = useState<CardStore>({});
   const [open, setOpen] = useState<{ room: PublicRoom; entry: CardEntry } | null>(null);
   const [offers, setOffers] = useState<TradeView[]>([]);
@@ -189,8 +190,13 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
             <button role="tab" aria-selected={page === "cards"} className={page === "cards" ? "on" : ""} onClick={() => { setPage("cards"); sound.play("flip", 0.5); }}>
               Cards {total}
             </button>
+            <button role="tab" aria-selected={page === "coins"} className={page === "coins" ? "on" : ""} onClick={() => { setPage("coins"); sound.play("flip", 0.5); }}>
+              Coins
+            </button>
           </div>
-          {page === "cards" ? (
+          {page === "coins" ? (
+            <CoinsPage rooms={rooms} />
+          ) : page === "cards" ? (
             <div className="pp-cards">
               {offers.length > 0 && (
                 <div className="pp-offers pp-wide">
@@ -666,6 +672,48 @@ export function PhotoMode({ snapshot, onClose, name }: { snapshot: () => string 
             </div>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- coins: what you earned and where you gave them ---------- */
+
+const EARN_LABEL: Record<string, string> = { stamp: "Passport stamps", card: "Cards collected", question: "Questions asked", day: "Days you came back" };
+
+function CoinsPage({ rooms }: { rooms: PublicRoom[] }) {
+  const { wallet } = useWallet();
+  const byId = new Map(rooms.map((r) => [r.id, r]));
+  if (!wallet) return <p className="pp-empty">Counting your coins…</p>;
+  return (
+    <div className="pp-coins">
+      <p className="pp-purse">
+        <span className="coin" aria-hidden />
+        <b>{wallet.balance}</b> {wallet.balance === 1 ? "coin" : "coins"}
+        {wallet.daily > 0 && <em> (+{wallet.daily} for coming back today)</em>}
+      </p>
+      <p className="pp-hint">Earn 5 for each new stamp, 10 for each card, 3 for your first question on an island, and 5 every day you come back. Give them to islands from their Support tab, or to the jar at Tribe Center.</p>
+      {wallet.earned.length > 0 && (
+        <ul className="pp-earned">
+          {wallet.earned.map((e) => (
+            <li key={e.reason}>
+              <span>{EARN_LABEL[e.reason] ?? e.reason}</span> <b>+{e.total}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+      {wallet.history.length > 0 && (
+        <>
+          <b className="pp-sub">Where your coins went</b>
+          <ul className="pp-gifts">
+            {wallet.history.map((h) => (
+              <li key={h.created_at}>
+                {h.amount} to {h.room_id ? (byId.get(h.room_id)?.profile.name ?? "an island") : "the community jar"}
+                {h.thanked_at && <em>, they said thanks</em>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

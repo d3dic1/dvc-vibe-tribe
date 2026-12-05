@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { VersionView } from "@/lib/rooms";
+import { IntroRecorder, Matches, Supporters } from "./StudioLife";
 
 type Conn = { kind: "api" | "mcp"; agent: string | null; first_seen: string; last_seen: string };
 type Room = { id: string; slug: string; gx: number | null; gy: number | null; approved_version_id: string | null } | null;
@@ -95,13 +96,15 @@ export default function StudioClient({ user: u0, initial }: Props) {
     setRoom(s.room);
   }
 
-  const [launch, setLaunch] = useState({ text: "", url: "" });
+  const [launch, setLaunch] = useState({ text: "", url: "", at: "" });
   async function postLaunch(e: React.FormEvent) {
     e.preventDefault();
-    const j = await post("/api/studio/update", launch, "launch");
+    // a datetime-local value is the owner's own clock: send it as an exact moment
+    const at = launch.at ? new Date(launch.at).toISOString() : undefined;
+    const j = await post("/api/studio/update", { text: launch.text, url: launch.url, at }, "launch");
     if (j) {
       setMsg({ ok: j.message });
-      setLaunch({ text: "", url: "" });
+      setLaunch({ text: "", url: "", at: "" });
     }
   }
 
@@ -328,12 +331,23 @@ export default function StudioClient({ user: u0, initial }: Props) {
           <span className="step-mark">★</span>
           <div>
             <h2>Light up your room</h2>
-            <p>Post a launch update. A beam of light rises over your island for 48 hours, and it appears in the Launched this week strip.</p>
+            <p>
+              Post a launch update. A beam of light rises over your island for 48 hours, and it appears in the Launched this week strip. Pick a time to schedule it instead: your island counts down,
+              visitors can ask to be reminded, and fireworks go off at zero.
+            </p>
             <form onSubmit={postLaunch} className="review-actions">
               <input value={launch.text} onChange={(e) => setLaunch({ ...launch, text: e.target.value })} placeholder="What did you launch?" maxLength={140} required />
               <input value={launch.url} onChange={(e) => setLaunch({ ...launch, url: e.target.value })} placeholder="Link (optional)" style={{ flex: "0 1 220px" }} />
+              <input
+                type="datetime-local"
+                value={launch.at}
+                onChange={(e) => setLaunch({ ...launch, at: e.target.value })}
+                aria-label="Schedule for (optional)"
+                title="Leave empty to launch now"
+                style={{ flex: "0 1 210px" }}
+              />
               <button className="lit" disabled={busy === "launch"}>
-                Post launch
+                {launch.at ? "Schedule launch" : "Post launch"}
               </button>
             </form>
           </div>
@@ -381,6 +395,9 @@ export default function StudioClient({ user: u0, initial }: Props) {
       )}
       {onMap && <Questions />}
       {onMap && <Collectors />}
+      {room && <IntroRecorder />}
+      {onMap && <Supporters />}
+      {onMap && <Matches />}
     </>
   );
 }
