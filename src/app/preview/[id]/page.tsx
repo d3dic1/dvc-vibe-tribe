@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import WorldMap from "@/components/WorldMap";
 import { currentUser } from "@/lib/auth";
-import { choosePlot, getTrails, getVersion, listPublicRooms, type PublicRoom } from "@/lib/rooms";
+import { canEditRoom, choosePlot, getTrails, getVersion, listPublicRooms, type PublicRoom } from "@/lib/rooms";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,8 @@ export default async function Preview({ params }: { params: Promise<{ id: string
   const user = await currentUser();
   if (!user) redirect(`/login?next=/preview/${id}`);
   const v = await getVersion(id);
-  if (!v || (v.ownerId !== user.id && user.role !== "admin")) notFound();
+  const mine = v ? await canEditRoom(user.id, v.roomId) : false;
+  if (!v || (!mine && user.role !== "admin")) notFound();
   const rooms = await listPublicRooms();
   const existing = rooms.find((r) => r.id === v.roomId);
   const [gx, gy] = existing ? [existing.gx, existing.gy] : await choosePlot(v.spec?.preferNeighbor);
@@ -37,7 +38,7 @@ export default async function Preview({ params }: { params: Promise<{ id: string
       trails={(await getTrails()).map((t) => ({ ...t, count: Number(t.count) }))}
       viewer={{ username: user.username, displayName: user.display_name, isAdmin: user.role === "admin", isMember: Boolean(user.is_member), roomId: null }}
       myVotes={{}}
-      preview={{ roomId: v.roomId, versionId: v.id, live: v.ownerId === user.id, banner: `${label} preview. Only the owner and admins can see this.` }}
+      preview={{ roomId: v.roomId, versionId: v.id, live: mine, banner: `${label} preview. Only the owner and admins can see this.` }}
     />
   );
 }

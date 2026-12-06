@@ -18,7 +18,8 @@ export function AuthForm({ mode, next }: { mode: "login" | "join"; next?: string
     const j = await res.json();
     setBusy(false);
     if (!res.ok) return setErr(j.error);
-    window.location.href = next && next.startsWith("/") ? next : "/studio";
+    // only paths on this site: "//host" or "/\host" would leave it
+    window.location.href = next && /^\/(?![/\\])/.test(next) ? next : "/studio";
   }
   return (
     <form onSubmit={submit} className="panel">

@@ -9,6 +9,7 @@ import { CardReveal, VARIANT_INFO, cardArt, cardKey, cardsOf, loadCards, registe
 import type { IslandWeather } from "@/lib/weather";
 import { DemoTab, DiaryTab, IntroButton, LaunchSoon, OwnerBell, SupportTab, Testimonials } from "./IslandLife";
 import { swapPartners } from "@/lib/swap";
+import { BoostButton, CollectionPicker, FollowButton, IslandHappenings, ShareMenu, type SocialState } from "./SocialLife";
 
 type Props = {
   room: PublicRoom;
@@ -24,14 +25,18 @@ type Props = {
   weather?: IslandWeather | null;
   /** the owner is on Vibe Tribe right now: their lantern is lit and the bell rings */
   ownerOnline?: boolean;
+  /** meetups, polls, stalls and moods on the map, and the islands this visitor follows */
+  social?: SocialState | null;
+  onFollowing?: (ids: string[]) => void;
 };
 
 type Tab = "story" | "work" | "demo" | "updates" | "diary" | "ask" | "guestbook" | "support";
 
-export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview, weather, ownerOnline }: Props) {
+export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, onClose, onVisit, preview, weather, ownerOnline, social, onFollowing }: Props) {
   const p = room.profile;
   const [tab, setTab] = useState<Tab>("story");
-  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [listing, setListing] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -81,6 +86,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
     setSaved(list.includes(room.slug));
     setTab("story");
     setQr(null);
+    setSharing(false);
   }, [room.slug]);
 
   const neighbours = useMemo(() => {
@@ -97,12 +103,6 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
     return out.slice(0, 3);
   }, [rooms, trails, room]);
 
-  function copy() {
-    navigator.clipboard.writeText(link).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  }
   async function toggleQr() {
     if (qr) return setQr(null);
     setQr(await QRCode.toString(link, { type: "svg", margin: 1, color: { dark: "#121A2B", light: "#EFE8D8" } }));
@@ -143,12 +143,18 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                 <button onClick={toggleSave} aria-pressed={saved}>
                   {saved ? "Saved" : "Save"}
                 </button>
+                <button onClick={() => setListing(true)} className="hide-sm">
+                  Add to collection
+                </button>
                 <button onClick={toggleQr} className="hide-sm">
                   QR code
                 </button>
-                <button className="accent-text" onClick={copy}>
-                  {copied ? "Link copied" : <>Copy <span className="hide-sm">profile </span>link</>}
-                </button>
+                <span className="share-anchor">
+                  <button className="accent-text" onClick={() => setSharing((s) => !s)} aria-expanded={sharing}>
+                    Share
+                  </button>
+                  {sharing && <ShareMenu room={room} link={link} onClose={() => setSharing(false)} onList={() => (setSharing(false), setListing(true))} />}
+                </span>
               </>
             )}
             <button ref={closeRef} className="close" onClick={onClose} aria-label="Close profile">
@@ -186,6 +192,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                   </a>
                 )}
                 <IntroButton room={room} />
+                {!preview && onFollowing && <FollowButton room={room} following={Boolean(social?.following?.includes(room.id))} onChange={onFollowing} />}
                 {!preview && (
                   <button className="ghost card-btn" onClick={collect}>
                     {hasThis ? "View card" : variant === "day" ? "Collect card" : `Collect the ${VARIANT_INFO[variant].name.toLowerCase()} card`}
@@ -209,6 +216,8 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
             </div>
             {qr && <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} />}
           </section>
+
+          {!preview && <IslandHappenings room={room} social={social ?? null} />}
 
           <nav className="tabs" role="tablist">
             {tabs.map(([k, label]) => (
@@ -324,6 +333,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
                           </a>
                         )}
                       </p>
+                      <BoostButton id={u.id} boosts={u.boosts ?? 0} disabled={preview} />
                     </li>
                   ))}
                 </ul>
@@ -367,6 +377,7 @@ export function ProfilePanel({ room, rooms, trails, postcard, myVote, onVote, on
           <p className="portfolio-url">{link.replace(/^https?:\/\//, "")}</p>
         </div>
       </article>
+      {listing && <CollectionPicker room={room} onClose={() => setListing(false)} />}
       {card && <CardReveal room={room} rooms={rooms} art={card.entry.art || null} variant={card.entry.variant} facts={card.entry.facts} isNew={card.isNew} onClose={() => setCard(null)} />}
     </div>
   );

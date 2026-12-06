@@ -7,6 +7,7 @@ import { sound } from "./world/audio";
 import { Card, CardReveal, VARIANTS, VARIANT_INFO, cardKey, cardsOf, loadCards, pinCard, refreshCards, visitor, type CardEntry, type CardStore } from "./TradingCard";
 import { useWallet } from "./CommunityJar";
 import type { TradeView } from "./TradeUI";
+import { FollowingPage, ListsPage, MailPage, type SocialState } from "./SocialLife";
 
 /* ======================================================================
    Passport: every island you walk onto stamps a page
@@ -99,12 +100,35 @@ export function Stamp({ room, date, size = 112 }: { room: PublicRoom; date: stri
   );
 }
 
-export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms: PublicRoom[]; visits: Visits; name: string | null; avatar: string; onClose: () => void; onGo: (id: string) => void }) {
+export function Passport({
+  rooms,
+  visits,
+  name,
+  avatar,
+  onClose,
+  onGo,
+  social,
+  others,
+  onSocial,
+  onFollowing,
+}: {
+  rooms: PublicRoom[];
+  visits: Visits;
+  name: string | null;
+  avatar: string;
+  onClose: () => void;
+  onGo: (id: string) => void;
+  social?: SocialState | null;
+  others?: { id: string; name: string | null }[];
+  onSocial?: () => void;
+  onFollowing?: (ids: string[]) => void;
+}) {
   const sorted = useMemo(() => [...rooms].sort((a, b) => (visits[a.id] ? 0 : 1) - (visits[b.id] ? 0 : 1) || (visits[a.id] ?? "").localeCompare(visits[b.id] ?? "")), [rooms, visits]);
   const got = rooms.filter((r) => visits[r.id]).length;
   const first = Object.values(visits).sort()[0];
   const done = got === rooms.length && rooms.length > 0;
-  const [page, setPage] = useState<"stamps" | "cards" | "coins">("stamps");
+  const [page, setPage] = useState<"stamps" | "cards" | "coins" | "following" | "mail" | "lists">("stamps");
+  const mailCount = (social?.unread ?? 0) + (social?.friends?.filter((f) => f.state === "incoming").length ?? 0);
   const [cards, setCards] = useState<CardStore>({});
   const [open, setOpen] = useState<{ room: PublicRoom; entry: CardEntry } | null>(null);
   const [offers, setOffers] = useState<TradeView[]>([]);
@@ -193,8 +217,27 @@ export function Passport({ rooms, visits, name, avatar, onClose, onGo }: { rooms
             <button role="tab" aria-selected={page === "coins"} className={page === "coins" ? "on" : ""} onClick={() => { setPage("coins"); sound.play("flip", 0.5); }}>
               Coins
             </button>
+            {social && (
+              <>
+                <button role="tab" aria-selected={page === "following"} className={page === "following" ? "on" : ""} onClick={() => { setPage("following"); sound.play("flip", 0.5); }}>
+                  Following
+                </button>
+                <button role="tab" aria-selected={page === "mail"} className={page === "mail" ? "on" : ""} onClick={() => { setPage("mail"); sound.play("flip", 0.5); }}>
+                  Mail{mailCount > 0 && <span className="pp-mail-dot">{mailCount}</span>}
+                </button>
+                <button role="tab" aria-selected={page === "lists"} className={page === "lists" ? "on" : ""} onClick={() => { setPage("lists"); sound.play("flip", 0.5); }}>
+                  Lists
+                </button>
+              </>
+            )}
           </div>
-          {page === "coins" ? (
+          {page === "following" && social ? (
+            <FollowingPage rooms={rooms} following={social.following ?? []} onGo={onGo} onChange={(ids) => onFollowing?.(ids)} />
+          ) : page === "mail" && social ? (
+            <MailPage friends={social.friends ?? []} others={others ?? []} onChange={() => onSocial?.()} />
+          ) : page === "lists" ? (
+            <ListsPage rooms={rooms} onGo={onGo} />
+          ) : page === "coins" ? (
             <CoinsPage rooms={rooms} />
           ) : page === "cards" ? (
             <div className="pp-cards">

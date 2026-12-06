@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { PublicRoom } from "@/lib/rooms";
 import { Card, VARIANT_INFO, factsOf, loadCards, refreshCards, visitor, type CardEntry, type ServerCard } from "./TradingCard";
 import { sound } from "./world/audio";
+import { FriendBar, type Friend } from "./SocialLife";
 
 /**
  * Trading cards between visitors. Tap someone on the map to see their tribe (the five cards they
@@ -38,7 +39,21 @@ function useEscape(onClose: () => void) {
 }
 
 /** another visitor's tribe, and the offer you make them */
-export function VisitorTribe({ who, rooms, myName, onClose }: { who: string; rooms: PublicRoom[]; myName: string | null; onClose: () => void }) {
+export function VisitorTribe({
+  who,
+  rooms,
+  myName,
+  onClose,
+  friend,
+  onFriends,
+}: {
+  who: string;
+  rooms: PublicRoom[];
+  myName: string | null;
+  onClose: () => void;
+  friend?: Friend;
+  onFriends?: () => void;
+}) {
   const byRoom = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
   const [t, setT] = useState<Tribe | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -94,6 +109,7 @@ export function VisitorTribe({ who, rooms, myName, onClose }: { who: string; roo
             Close
           </button>
         </header>
+        {t && onFriends && <FriendBar who={who} name={t.name} friend={friend} onChange={onFriends} />}
 
         {t && (
           <>

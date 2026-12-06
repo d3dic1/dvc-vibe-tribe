@@ -414,7 +414,9 @@ function OnAir() {
   );
 }
 
-function Beacon({ accent }: { accent: string }) {
+/** a launch's light; every boost from a visitor makes it taller and a little wider */
+function Beacon({ accent, boosts = 0 }: { accent: string; boosts?: number }) {
+  const grow = Math.min(1.8, Math.log2(1 + boosts) * 0.35);
   const ref = useRef<THREE.Mesh>(null);
   const mat = useMemo(
     () =>
@@ -440,7 +442,7 @@ function Beacon({ accent }: { accent: string }) {
     mat.uniforms.fade.value = THREE.MathUtils.smoothstep(d, 10, 30);
   });
   return (
-    <mesh ref={ref} material={mat} position-y={16.5}>
+    <mesh ref={ref} material={mat} position-y={2.5 + 14 * (1 + grow)} scale={[1 + grow * 0.5, 1 + grow, 1 + grow * 0.5]}>
       <cylinderGeometry args={[0.3, 0.55, 28, 16, 1, true]} />
     </mesh>
   );
@@ -739,7 +741,7 @@ export const RoomIsland = memo(function RoomIsland({ room, hovered, focused, isN
         <Mailbox room={room} accent={accent} />
         {open !== undefined && <OpenBoard open={open} />}
         {spec?.motion && <Motions motions={spec.motion} accent={accent} />}
-        {room.beacon && <Beacon accent={accent} />}
+        {room.beacon && <Beacon accent={accent} boosts={room.beacon.boosts} />}
         {isNew && <NewFlag accent={accent} />}
         {showLabel && (
           <Html position={[0, 3.3, 0]} center zIndexRange={[30, 0]} style={{ pointerEvents: "none" }}>

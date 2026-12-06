@@ -10,7 +10,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { rooms } = await worldData();
   const r = rooms.find((x) => x.slug === slug);
   if (!r) return { title: "Vibe Tribe" };
-  return { title: `${r.profile.name} on Vibe Tribe`, description: r.profile.tagline };
+  return { title: `${r.profile.name} on Vibe Tribe`, description: r.profile.tagline, openGraph: { title: `${r.profile.name} on Vibe Tribe`, description: r.profile.tagline, type: "profile" }, twitter: { card: "summary_large_image" } };
 }
 
 export default async function ProfilePage({ params }: { params: Promise<{ slug: string }> }) {

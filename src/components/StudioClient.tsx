@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { VersionView } from "@/lib/rooms";
 import { IntroRecorder, Matches, Supporters } from "./StudioLife";
+import { StudioSocial } from "./StudioSocial";
 
 type Conn = { kind: "api" | "mcp"; agent: string | null; first_seen: string; last_seen: string };
 type Room = { id: string; slug: string; gx: number | null; gy: number | null; approved_version_id: string | null } | null;
 type Props = {
-  user: { username: string; isMember: boolean; paid: boolean };
+  user: { id: string; username: string; isMember: boolean; paid: boolean };
   initial: { connections: Conn[]; room: Room; versions: VersionView[]; keys: { kind: string; prefix: string; created_at: string; last_used_at: string | null }[] };
 };
 
@@ -398,6 +399,7 @@ export default function StudioClient({ user: u0, initial }: Props) {
       {room && <IntroRecorder />}
       {onMap && <Supporters />}
       {onMap && <Matches />}
+      {room && <StudioSocial onMap={Boolean(onMap)} viewerId={user.id} />}
     </>
   );
 }

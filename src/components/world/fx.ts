@@ -20,6 +20,8 @@ export type FxEvent =
   | { type: "plane"; roomId: string; from: [number, number] | null; mine: boolean }
   | { type: "firework"; roomId: string }
   | { type: "emote"; actor: string; emote: Emote }
+  /** someone said something in island chat: a speech bubble over them */
+  | { type: "say"; actor: string; text: string }
   | { type: "landed"; roomId: string }
   | { type: "whale" }
   | { type: "whale-seen" }

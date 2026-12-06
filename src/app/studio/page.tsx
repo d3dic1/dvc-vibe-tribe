@@ -23,7 +23,7 @@ export default async function Studio() {
       <DocTop user={user} />
       <main className="doc-main">
         <StudioClient
-          user={{ username: user.username, isMember: Boolean(user.is_member), paid: Boolean(user.paid_at) }}
+          user={{ id: user.id, username: user.username, isMember: Boolean(user.is_member), paid: Boolean(user.paid_at) }}
           initial={{ connections, room, versions, keys }}
         />
       </main>

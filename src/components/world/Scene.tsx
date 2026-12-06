@@ -34,6 +34,7 @@ import { SunRays } from "./SunRays";
 import { SkyEvents } from "./SkyEvents";
 import { fx, EMOTES, EMOTE_ANIM, type Emote, type TimeMode } from "./fx";
 import { spotsFor, meet, type Spot, type Activity } from "./villagerLife";
+import { GhostTrail, SocialLayers, type SocialLayer } from "./SocialLayers";
 import { CommunityJar, JarBalloons, LaunchCountdowns, MatchBridges, OwnerLanterns, QuoteBirds, Seasons, SkyLanterns, SwapSign, type Life as LiveLayer } from "./Alive";
 import { AMB_KINDS, type AmbKind } from "./audio";
 
@@ -111,6 +112,11 @@ type Props = {
   life?: LiveLayer;
   onJar?: () => void;
   onSwap?: (roomId: string) => void;
+  /** meetups, polls, stalls, moods, crews and the island of the week */
+  social?: SocialLayer | null;
+  /** short ids of the visitor's friends: their name tags glow gold */
+  friends?: string[];
+  onSocialOpen?: (roomId: string) => void;
 };
 
 export type CamMode = "follow" | "room" | "free" | "overview";
@@ -347,6 +353,7 @@ function World(props: Props & { quality: Quality }) {
     w.obstacles = buildObstacles(rooms, w);
     return w;
   }, [rooms]);
+  const groundAt = useCallback((x: number, z: number) => walk.heightAt(x, z), [walk]);
   const byId = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
   // stable per room, so the memoised islands do not redraw every frame
   const edges = useMemo(() => new Map(rooms.map((r) => [r.id, { doors: doorsFor(walk, r), entrances: entrancesFor(walk, r.gx, r.gy), fall: fallFor(walk, r) }])), [rooms, walk]);
@@ -620,9 +627,11 @@ function World(props: Props & { quality: Quality }) {
   const [bubble, setBubble] = useState<{ text: string; key: number } | null>(null);
   useEffect(() => {
     if (!bubble) return;
-    const t = setTimeout(() => setBubble(null), 2200);
+    const t = setTimeout(() => setBubble(null), bubble.text.length > 8 ? 5000 : 2200);
     return () => clearTimeout(t);
   }, [bubble]);
+  // your own line in island chat floats over your head too
+  useEffect(() => fx.on((e) => e.type === "say" && e.actor === "me" && setBubble({ text: e.text.length > 60 ? `${e.text.slice(0, 58)}…` : e.text, key: Date.now() })), []);
   const onEmoteRef = useRef(props.onEmote);
   onEmoteRef.current = props.onEmote;
   const doEmote = useCallback((e: Emote) => {
@@ -1452,7 +1461,11 @@ function World(props: Props & { quality: Quality }) {
             {focusRoomObj && swapPartnerObj && props.onSwap && props.cinemaKey === 0 && <SwapSign room={focusRoomObj} partner={swapPartnerObj} onGo={props.onSwap} />}
           </>
         )}
-        <Others others={props.others} walk={walk} onVisitor={props.onVisitor} />
+        {props.social && props.onSocialOpen && props.onSwap && (
+          <SocialLayers rooms={rooms} social={props.social} focusId={props.focusId} hoverId={props.hoverId} onOpen={props.onSocialOpen} onGo={props.onSwap} />
+        )}
+        {props.social && <GhostTrail heightAt={groundAt} reduce={reduce} />}
+        <Others others={props.others} walk={walk} onVisitor={props.onVisitor} friends={props.friends} />
         <Villagers count={props.npcCount} walk={walk} rooms={rooms} avoid={props.avatar} reduce={reduce} />
         <ReadySignal onReady={onReadyAll} />
       </Suspense>
@@ -1510,17 +1523,17 @@ function PlayerRing() {
 
 /* ---------- other visitors, from the presence heartbeat ---------- */
 
-function Others({ others, walk, onVisitor }: { others: Other[]; walk: Walkable; onVisitor?: (id: string) => void }) {
+function Others({ others, walk, onVisitor, friends }: { others: Other[]; walk: Walkable; onVisitor?: (id: string) => void; friends?: string[] }) {
   return (
     <>
       {others.map((o) => (
-        <OtherVisitor key={o.id} o={o} walk={walk} onVisitor={onVisitor} />
+        <OtherVisitor key={o.id} o={o} walk={walk} onVisitor={onVisitor} friend={Boolean(friends?.includes(o.id))} />
       ))}
     </>
   );
 }
 
-function OtherVisitor({ o, walk, onVisitor }: { o: Other; walk: Walkable; onVisitor?: (id: string) => void }) {
+function OtherVisitor({ o, walk, onVisitor, friend }: { o: Other; walk: Walkable; onVisitor?: (id: string) => void; friend?: boolean }) {
   const ref = useRef<THREE.Group>(null);
   const anim = useRef<Anim>("idle");
   const pos = useRef(new THREE.Vector3(o.x, walk.heightAt(o.x, o.z) ?? 0, o.z));
@@ -1530,6 +1543,11 @@ function OtherVisitor({ o, walk, onVisitor }: { o: Other; walk: Walkable; onVisi
   useEffect(
     () =>
       fx.on((e) => {
+        if (e.type === "say" && e.actor === o.id) {
+          setBubble({ text: e.text.length > 60 ? `${e.text.slice(0, 58)}…` : e.text, key: Date.now() });
+          setTimeout(() => setBubble(null), 5000);
+          return;
+        }
         if (e.type !== "emote" || e.actor !== o.id) return;
         emoting.current = { anim: EMOTE_ANIM[e.emote], until: e.emote === "sit" ? Infinity : performance.now() + 1500 };
         const text = EMOTES.find((x) => x.id === e.emote)?.bubble;
@@ -1586,7 +1604,7 @@ function OtherVisitor({ o, walk, onVisitor }: { o: Other; walk: Walkable; onVisi
       )}
       <Html position={[0, 1.3, 0]} center zIndexRange={[14, 0]} style={{ pointerEvents: onVisitor ? "auto" : "none" }}>
         {onVisitor ? (
-          <button className="name-tag name-tap" onClick={() => onVisitor(o.id)} aria-label={`${o.name ?? "Visitor"}: see their tribe and trade cards`}>
+          <button className={`name-tag name-tap${friend ? " friend" : ""}`} onClick={() => onVisitor(o.id)} aria-label={`${o.name ?? "Visitor"}${friend ? ", your friend" : ""}: see their tribe, trade cards, or say hello`}>
             {o.name ?? "Visitor"}
           </button>
         ) : (

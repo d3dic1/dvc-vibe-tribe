@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { q, q1, run, now, logEvent } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
 import { ownerSeen, ownersOnline } from "@/lib/alive";
+import { claim, step } from "@/lib/social";
 
 const EMOTES = ["wave", "cheer", "yes", "sit"];
 
@@ -27,6 +28,11 @@ export async function POST(req: Request) {
         typeof body.name === "string" ? body.name.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 24) || null : null,
       ],
     );
+  }
+  if (visitor && visitor.length >= 16) {
+    // claim this visitor's short id early, before anyone can write to it; and leave a ghost footprint
+    await claim(visitor).catch(() => {});
+    await step(visitor, body.x, body.z).catch(() => {});
   }
   // a signed-in owner on the map or in Your room lights the lantern on their island
   const user = await currentUser().catch(() => null);

@@ -16,8 +16,8 @@ export type PublicRoom = {
   profile: Profile;
   net: number;
   approvedAt: string | null;
-  beacon: { text: string; url: string | null; at: string } | null;
-  updates: { id: string; text: string; url: string | null; at: string }[];
+  beacon: { text: string; url: string | null; at: string; boosts?: number } | null;
+  updates: { id: string; text: string; url: string | null; at: string; boosts?: number }[];
   /** the owner recorded a spoken intro that the mainframe plays */
   hasIntro?: boolean;
   /** a launch the owner scheduled: the island counts down to it */
@@ -51,8 +51,8 @@ export const PLAZA = [
 const BEACON_HOURS = 48;
 
 export async function listPublicRooms(): Promise<PublicRoom[]> {
-  const rows = await q<VersionRow & { slug: string; gx: number; gy: number; approved_at: string | null }>(
-    `SELECT ${VERSION_COLS}, r.slug, r.gx, r.gy, r.approved_at
+  const rows = await q<VersionRow & { slug: string; gx: number; gy: number; approved_at: string | null; featured_order: string | null }>(
+    `SELECT ${VERSION_COLS}, r.slug, r.gx, r.gy, r.approved_at, r.featured_order
      FROM rooms r JOIN room_versions v ON v.id = r.approved_version_id
      WHERE r.gx IS NOT NULL`,
   );
@@ -70,10 +70,19 @@ export async function listPublicRooms(): Promise<PublicRoom[]> {
   const soon = await q<{ room_id: string; text: string; at: string }>("SELECT room_id, text, at FROM updates WHERE at > ? ORDER BY at", [now()]);
   const { roomsWithIntro } = await import("./alive");
   const intros = await roomsWithIntro();
+  const { boostMap } = await import("./social");
+  const boosts = await boostMap(ups.map((u) => u.id));
   const cutoff = Date.now() - BEACON_HOURS * 3600_000;
   return rows.map((r) => {
     const mine = ups.filter((u) => u.room_id === r.room_id);
     const latest = mine[0];
+    const profile = JSON.parse(r.profile) as Profile;
+    // the owner's chosen order for featured work: titles in that order first, the rest after
+    if (r.featured_order && profile.featured?.length) {
+      const order = JSON.parse(r.featured_order) as string[];
+      const rank = (t: string) => (order.includes(t) ? order.indexOf(t) : 99);
+      profile.featured = [...profile.featured].sort((a, b) => rank(a.title) - rank(b.title));
+    }
     return {
       id: r.room_id,
       slug: r.slug,
@@ -82,14 +91,14 @@ export async function listPublicRooms(): Promise<PublicRoom[]> {
       versionId: r.id,
       spec: r.spec ? (JSON.parse(r.spec) as RoomSpec) : null,
       hasImage: Boolean(r.has_image),
-      profile: JSON.parse(r.profile) as Profile,
+      profile,
       net: netBy.get(r.room_id) ?? 0,
       approvedAt: r.approved_at,
       beacon:
         latest && Date.parse(latest.created_at) > cutoff
-          ? { text: latest.text, url: latest.url, at: latest.created_at }
+          ? { text: latest.text, url: latest.url, at: latest.created_at, boosts: boosts.get(latest.id) ?? 0 }
           : null,
-      updates: mine.slice(0, 6).map((u) => ({ id: u.id, text: u.text, url: u.url, at: u.created_at })),
+      updates: mine.slice(0, 6).map((u) => ({ id: u.id, text: u.text, url: u.url, at: u.created_at, boosts: boosts.get(u.id) ?? 0 })),
       hasIntro: intros.has(r.room_id),
       launch: (() => {
         const l = soon.find((s) => s.room_id === r.room_id);
@@ -177,10 +186,19 @@ export function slugify(s: string) {
   );
 }
 
+/** the room a member builds: their own, or one they were invited to as a collaborator */
 export async function roomForOwner(ownerId: string) {
-  return q1<{ id: string; slug: string; gx: number | null; gy: number | null; approved_version_id: string | null }>(
-    "SELECT id, slug, gx, gy, approved_version_id FROM rooms WHERE owner_id = ?",
-    [ownerId],
+  type R = { id: string; slug: string; gx: number | null; gy: number | null; approved_version_id: string | null };
+  return (
+    (await q1<R>("SELECT id, slug, gx, gy, approved_version_id FROM rooms WHERE owner_id = ?", [ownerId])) ??
+    (await q1<R>("SELECT r.id, r.slug, r.gx, r.gy, r.approved_version_id FROM collaborators c JOIN rooms r ON r.id = c.room_id WHERE c.user_id = ? ORDER BY c.created_at LIMIT 1", [ownerId]))
+  );
+}
+
+/** owners and their invited collaborators can edit a room */
+export async function canEditRoom(userId: string, roomId: string) {
+  return Boolean(
+    (await q1("SELECT 1 FROM rooms WHERE id = ? AND owner_id = ?", [roomId, userId])) ?? (await q1("SELECT 1 FROM collaborators WHERE room_id = ? AND user_id = ?", [roomId, userId])),
   );
 }
 
@@ -292,7 +310,7 @@ export async function getVersion(id: string) {
 
 export async function submitVersion(ownerId: string, versionId: string) {
   const v = await getVersion(versionId);
-  if (!v || v.ownerId !== ownerId) throw new DraftError("That draft does not exist or is not yours.");
+  if (!v || !(await canEditRoom(ownerId, v.roomId))) throw new DraftError("That draft does not exist or is not yours.");
   if (v.status !== "draft" && v.status !== "rejected")
     throw new DraftError(`This version is already ${v.status}.`);
   // Only one version waits in the queue at a time.

@@ -133,6 +133,38 @@ Built for the DollarVibeClub Solo Buildathon.
   answer back to the visitor if they're on the map.
 - **Sleeping islands.** While an island is closed by its opening hours, its night lights stay off and little z's
   drift up over it.
+- **Follow an island.** Press Follow on a profile. When that island launches, rebuilds or schedules a meetup, a
+  paper plane flies to it and the news reaches you, wherever you are on the map. The passport lists who you follow.
+- **Boosts.** Every launch in a profile's Updates has a Boost button, once per visitor. Each boost makes the
+  island's launch beacon taller and wider on the map.
+- **Jump to a random island.** The dice button in the bottom bar flies you to an island you haven't stamped yet
+  (or any island once you have them all).
+- **Meetups.** Owners schedule a meetup from Your room. Visitors say they're coming from the profile, a flag goes
+  up on the island, and when it starts the flag turns red and island chat opens by itself for everyone standing there.
+- **Island chat.** Stand on an island and a chat opens for everyone on it, with speech bubbles over each speaker.
+  Lines last an hour; links are left out and floods are slowed down.
+- **Polls.** Owners ask visitors a question with two to four answers. A small board stands on the island and the
+  profile shows live results once you've voted (you can change your answer).
+- **Collections.** Visitors make public lists of islands ("Tools for makers") from a profile's Add to collection.
+  Each list has its own page at `/c/<slug>`, and Take the tour flies the map through it island by island.
+- **Share and embed.** Share opens X, LinkedIn, WhatsApp, Facebook and the phone's share sheet, plus an iframe
+  snippet. `/embed/<slug>` is a small island card any site can show, and every profile link carries its own
+  generated preview image (`/p/<slug>/opengraph-image`) with the island drawn in the owner's colour.
+- **Friends and messages.** Tap a visitor on the map to add them as a friend or say hello. A stranger can send
+  one short hello a day; friends write freely. Messages land in the passport's Mail page as paper planes, and
+  friends' name tags glow gold. Visitor ids are claimed on first use, so nobody can read another's mailbox.
+- **Collaborators.** Owners make a one-time invite link (7 days) in Your room. A collaborator can build drafts
+  and send them for review like the owner; only the owner invites or removes people, up to three.
+- **Crews.** A private group of islands: start one in Your room and share its code. A coloured line joins the
+  crew's islands on the map, and members share a notice board only they can see.
+- **Featured work order.** Owners put their featured work in the order they want, in Your room.
+- **Ghost trails.** Faint footprints show where people walked today, glowing softly after dark.
+- **Island of the week.** The island with the most different visitors in the last seven days wears a gold crown,
+  and a board at Tribe Center points to it.
+- **Night market.** Owners can set one offer (a discount, a free trial). After dusk a little stall opens on
+  their island with it, and the profile shows Tonight's offer.
+- **Mood weather.** Owners set their mood in Your room: a sun for "open to chat", a purple cloud for "heads down,
+  building", a moon for "away". It hangs over their island for 12 hours.
 - **A storybook look.** One screen pass, written for this world (`Paint.tsx`), draws plum ink lines on every
   silhouette and crease, matching the sticker outlines of the interface, and tints shadows lavender and
   highlights peach. Soft ambient occlusion settles furniture into its corners, and over the whole map the top
@@ -266,6 +298,10 @@ City Kit Commercial, RPG Audio, Interface Sounds, Impact Sounds and Music Jingle
 - `src/lib/alive.ts`: diaries, spoken intros, owners online and the bell, coins, the jar, matchmaker bridges
 - `src/components/IslandLife.tsx`, `CommunityJar.tsx`, `StudioLife.tsx`, `world/Alive.tsx`: their screens and 3D pieces
 - `src/lib/swap.ts`: the daily swap-day pairing
+- `src/lib/social.ts`: follows, boosts, meetups, chat, polls, collections, friends, messages, collaborators,
+  crews, island of the week, footprints, night market and moods; `src/components/SocialLife.tsx`,
+  `StudioSocial.tsx` and `world/SocialLayers.tsx` are their screens and 3D pieces; `IslandArt.tsx` draws the
+  island for share images and embeds
 - `src/lib/questions.ts`: Ask the island, instant profile answers and the Q&A board
 - `src/lib/hours.ts`: opening hours in the owner's time zone, labelled in the visitor's
 - `src/components/ProfilePanel.tsx`: the full-width profile with votes, share link, QR code and guestbook

@@ -13,7 +13,9 @@ import { ProfilePanel } from "./ProfilePanel";
 import { SearchPalette } from "./SearchPalette";
 import type { SceneApi, Other, CamMode } from "./world/Scene";
 import type { Caption } from "./world/cinematic";
-import { AVATARS, DEFAULT_AVATAR, safeAvatar, towerTiles as tiles, towerHeight } from "./world/layout";
+import { AVATARS, CELL, DEFAULT_AVATAR, HALF, safeAvatar, towerTiles as tiles, towerHeight } from "./world/layout";
+import { IslandChat, chatBus, type ChatLine, type SocialState } from "./SocialLife";
+import { meetupLive } from "./world/SocialLayers";
 import { sound } from "./world/audio";
 import { fx, TIME_MODES, type Emote, type TimeMode, type WeatherMode } from "./world/fx";
 import { openStatus, openLabel, type OpenStatus } from "@/lib/hours";
@@ -104,6 +106,10 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   const [jar, setJar] = useState<JarState | null>(null);
   const [jarOpen, setJarOpen] = useState(false);
   const [coinsBurst, setCoinsBurst] = useState<{ amount: number; key: number } | null>(null);
+  /** meetups, polls, stalls, moods, crews, the island of the week; who you follow, your friends, unread mail */
+  const [social, setSocial] = useState<SocialState | null>(null);
+  /** a public collection being toured (/?c=slug) */
+  const [tourList, setTourList] = useState<{ title: string; ids: string[] } | null>(null);
   const [online, setOnline] = useState<number | null>(null);
   const [others, setOthers] = useState<Other[]>([]);
   const [tour, setTour] = useState<{ i: number } | null>(null);
@@ -170,14 +176,26 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     // first visit: the landing page flies a newcomer in by airship; a signed-in member who never
     // saw the intro picks a character and watches the film. /?landing shows the landing any time.
     const wantsLanding = new URLSearchParams(window.location.search).has("landing");
-    if (!decided.current && !preview && !initialSlug && (wantsLanding || (!isDemo && !viewer && !localStorage.getItem("vt_intro_done")))) {
+    const listSlug = new URLSearchParams(window.location.search).get("c");
+    if (listSlug && !preview)
+      fetch(`/api/collections?slug=${encodeURIComponent(listSlug)}`)
+        .then((r) => r.json())
+        .then((j) => {
+          const ids = (j.collection?.roomIds ?? []).filter((id: string) => rooms.some((r) => r.id === id));
+          if (!ids.length) return;
+          setTourList({ title: j.collection.title, ids });
+          setTimeout(() => setTour({ i: 0 }), 1200);
+        })
+        .catch(() => {});
+    if (!decided.current && !preview && !initialSlug && !listSlug && (wantsLanding || (!isDemo && !viewer && !localStorage.getItem("vt_intro_done")))) {
       setLandingOn(true);
-    } else if (!decided.current && !isDemo && !localStorage.getItem("vt_intro_done") && !preview && !initialSlug) {
+    } else if (!decided.current && !isDemo && !localStorage.getItem("vt_intro_done") && !preview && !initialSlug && !listSlug) {
       setPicking(true);
       setFirstVisit(true);
     }
     decided.current = true;
-    if (startRoomId) setFocus(startRoomId);
+    // a profile link starts you standing on that island
+    if (startRoomId) (setFocus(startRoomId), setStandingIn(startRoomId));
     const tm = localStorage.getItem("vt_time") as TimeMode | null;
     const wm = localStorage.getItem("vt_weather") as WeatherMode | null;
     if (isDemo) {
@@ -543,8 +561,9 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   /* ---------- trails: which room people walk to next ---------- */
   const recordVisit = useCallback(
     (id: string) => {
+      if (lastRoom.current !== id && !preview && !cinemaRef.current)
+        fetch("/api/visit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: lastRoom.current, to: id, visitor: visitorId() }) }).catch(() => {});
       if (lastRoom.current && lastRoom.current !== id && !preview) {
-        fetch("/api/visit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: lastRoom.current, to: id }) }).catch(() => {});
         const a = lastRoom.current;
         setTrailList((ts) => (ts.some((t) => t.a === a && t.b === id) ? ts.map((t) => (t.a === a && t.b === id ? { ...t, count: t.count + 1 } : t)) : [...ts, { a, b: id, count: 1 }]));
       }
@@ -623,6 +642,19 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     const j = await fetch("/api/bridges").then((r) => r.json()).catch(() => null);
     if (Array.isArray(j?.bridges)) setBridgeList(j.bridges);
   }, []);
+  const loadSocial = useCallback(async () => {
+    const j = await fetch(`/api/social?visitor=${encodeURIComponent(visitorId())}`).then((r) => r.json()).catch(() => null);
+    if (j && Array.isArray(j.polls)) setSocial(j);
+  }, []);
+  const socialRef = useRef(social);
+  socialRef.current = social;
+  const loadSocialRef = useRef(loadSocial);
+  // many events can arrive in one beat: refresh the social layer once
+  const socialSoon = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshSocial = useCallback(() => {
+    if (socialSoon.current) clearTimeout(socialSoon.current);
+    socialSoon.current = setTimeout(() => loadSocialRef.current(), 400);
+  }, []);
   const loadJarRef = useRef(loadJar);
   const loadBridgesRef = useRef(loadBridges);
   /** offers someone made you: shown one at a time, oldest first */
@@ -691,6 +723,34 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
             }
           }
           if (e.kind === "bridge") loadBridgesRef.current();
+          // island chat: a bubble over whoever said it, and a line in the chat of that island
+          if (e.kind === "chat" && e.roomId && typeof e.data?.text === "string") {
+            fx.emit({ type: "say", actor: e.actor ?? "", text: e.data.text });
+            chatBus.dispatchEvent(new CustomEvent<ChatLine>("line", { detail: { actor: e.actor ?? "", name: typeof e.data.name === "string" ? e.data.name : null, text: e.data.text, at: new Date().toISOString(), roomId: e.roomId } }));
+          }
+          if (["meetup", "poll", "crew", "mood", "stall"].includes(e.kind)) refreshSocial();
+          // friends and paper-plane messages
+          if (e.kind === "friend" && e.data?.to === me) {
+            const who = typeof e.data?.name === "string" ? e.data.name : "A visitor";
+            sound.play("chime", 0.6);
+            setToast(e.data?.state === "accepted" ? `${who} accepted your friend request. Their name glows gold on the map.` : `${who} wants to be friends. Answer in your passport, under Mail.`);
+            refreshSocial();
+          }
+          if (e.kind === "dm" && e.data?.to === me) {
+            const who = typeof e.data?.name === "string" ? e.data.name : "A visitor";
+            sound.play("whoosh", 0.6);
+            setToast(`A paper plane from ${who} landed in your passport mailbox.`);
+            refreshSocial();
+          }
+          // news from islands you follow
+          if (e.roomId && socialRef.current?.following?.includes(e.roomId) && ["launch", "rebuild", "meetup"].includes(e.kind) && !(e.kind === "launch" && e.data?.scheduled) && !(e.kind === "meetup" && e.data?.state !== "scheduled")) {
+            const r = roomsRef.current.find((x) => x.id === e.roomId);
+            if (r) {
+              fx.emit({ type: "plane", roomId: r.id, from: null, mine: false });
+              sound.play("whoosh", 0.5);
+              setToast(e.kind === "launch" ? `${r.profile.name}, which you follow, just launched: ${typeof e.data?.text === "string" ? e.data.text : "something new"}.` : e.kind === "rebuild" ? `${r.profile.name}, which you follow, just rebuilt their island.` : `${r.profile.name}, which you follow, scheduled a meetup. See it on their profile.`);
+            }
+          }
           if (e.kind === "note" && e.roomId) fx.emit({ type: "plane", roomId: e.roomId, from: typeof e.data?.x === "number" && typeof e.data?.z === "number" ? [e.data.x, e.data.z] : null, mine: false });
           if (e.kind === "emote" && e.actor && typeof e.data?.emote === "string") fx.emit({ type: "emote", actor: e.actor, emote: e.data.emote });
           if ((e.kind === "raise" || e.kind === "rebuild") && e.roomId) liveRoomRef.current(e.roomId, e.kind);
@@ -740,11 +800,15 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     }
     loadJarRef.current();
     loadBridgesRef.current();
+    loadSocialRef.current();
     beat();
     const t = setInterval(beat, 2500);
+    // meetups start and stalls open with time, not only with events
+    const t2 = setInterval(() => !document.hidden && loadSocialRef.current(), 60_000);
     return () => {
       stop = true;
       clearInterval(t);
+      clearInterval(t2);
     };
   }, [preview]);
 
@@ -791,6 +855,11 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           sound.play("chime", 0.7);
           delete rem[r.id];
           changed = true;
+        } else if (now - at < 60_000 && socialRef.current?.following?.includes(r.id)) {
+          // an island you follow: its scheduled launch reaches you as a paper plane
+          fx.emit({ type: "plane", roomId: r.id, from: null, mine: false });
+          setToast(`${r.profile.name}, which you follow, just launched: ${r.launch.text}`);
+          sound.play("chime", 0.7);
         }
       }
       for (const id of Object.keys(rem)) if (Date.parse(rem[id].at) < now - 864e5 * 7) (delete rem[id], (changed = true));
@@ -830,6 +899,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
 
   const swap = useMemo(() => swapPartners(rooms.map((r) => r.id)), [rooms]);
   const life = useMemo(() => ({ owners, bridges: bridgeList, jar, swap }), [owners, bridgeList, jar, swap]);
+  const friendIds = useMemo(() => (social?.friends ?? []).filter((f) => f.state === "friends").map((f) => f.id), [social?.friends]);
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
@@ -883,7 +953,13 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   });
 
   /* ---------- guided tour ---------- */
-  const tourOrder = useMemo(() => [...rooms].sort((a, b) => Math.atan2(a.gy - 0.5, a.gx - 0.5) - Math.atan2(b.gy - 0.5, b.gx - 0.5)), [rooms]);
+  const tourOrder = useMemo(
+    () =>
+      tourList
+        ? tourList.ids.map((id) => rooms.find((r) => r.id === id)).filter((r): r is PublicRoom => Boolean(r))
+        : [...rooms].sort((a, b) => Math.atan2(a.gy - 0.5, a.gx - 0.5) - Math.atan2(b.gy - 0.5, b.gx - 0.5)),
+    [rooms, tourList],
+  );
   useEffect(() => {
     if (!tour) return;
     const r = tourOrder[tour.i % tourOrder.length];
@@ -892,11 +968,26 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
     const t = setTimeout(() => {
       if (tour.i + 1 >= tourOrder.length) {
         setTour(null);
+        if (tourList) setToast(`That's the whole “${tourList.title}” collection.`);
+        setTourList(null);
         toOverview();
       } else setTour({ i: tour.i + 1 });
     }, 5200);
     return () => clearTimeout(t);
-  }, [tour, tourOrder, toOverview]);
+  }, [tour, tourOrder, toOverview, tourList]);
+
+  /** jump to a random island, one you haven't stamped if there are any left */
+  const surprise = useCallback(() => {
+    const fresh = rooms.filter((r) => !visits[r.id] && r.id !== focus);
+    const pool = fresh.length ? fresh : rooms.filter((r) => r.id !== focus);
+    const r = pool[Math.floor(Math.random() * pool.length)];
+    if (!r) return;
+    setProfile(null);
+    setTour(null);
+    sound.play("pluck", 0.5);
+    flyTo(r.id);
+    setToast(fresh.length ? `Off to ${r.profile.name}, an island you haven't stamped yet.` : `Off to ${r.profile.name}.`);
+  }, [rooms, visits, focus, flyTo]);
 
   /* ---------- judge demo: a scripted minute of the world's moments, then the tour ---------- */
   const demoRan = useRef(false);
@@ -1030,6 +1121,7 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
   const profileRoom = profile ? bySlug.get(profile) : null;
   const nearRoom = near ? byId.get(near) : null;
   const beacons = rooms.filter((r) => r.beacon);
+  const chatRoom = !preview && standingIn ? byId.get(standingIn) ?? null : null;
 
   return (
     <div className={`world${landingOn ? " is-landing" : ""}${focus ? " is-focused" : ""}${profile ? " has-profile" : ""}${cinema ? " is-cinema" : ""}${firstPerson ? " is-fp" : ""}${photo ? " is-photo" : ""}`} data-ready={loaded} data-mode={mode}>
@@ -1060,6 +1152,12 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           life={preview ? undefined : life}
           onJar={preview ? undefined : () => setJarOpen(true)}
           onSwap={(id) => flyTo(id)}
+          social={preview ? null : social}
+          friends={friendIds}
+          onSocialOpen={(id) => {
+            const r = byId.get(id);
+            if (r) openProfile(r.slug);
+          }}
           landingStops={landingStops}
           start={start}
           apiRef={api}
@@ -1281,8 +1379,19 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
               Field guide
             </button>
           )}
+          {!preview && (
+            <button onClick={surprise} aria-label="Jump to a random island" title="Jump to a random island">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
+                <rect x="4" y="4" width="16" height="16" rx="3.5" />
+                <circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="15" cy="15" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="15" cy="9" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="9" cy="15" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          )}
           {tour ? (
-            <button onClick={() => setTour(null)}>Stop tour</button>
+            <button onClick={() => (setTour(null), setTourList(null))}>Stop tour</button>
           ) : (
             <button onClick={() => setTour({ i: 0 })} className="hide-sm">
               Take the tour
@@ -1339,6 +1448,11 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
             <span key={rooms.filter((r) => visits[r.id]).length} className="pp-count">
               {rooms.filter((r) => visits[r.id]).length}/{rooms.length}
             </span>
+            {(social?.unread ?? 0) + (social?.friends?.filter((f) => f.state === "incoming").length ?? 0) > 0 && (
+              <span className="pp-mail" aria-label="New mail">
+                {(social?.unread ?? 0) + (social?.friends?.filter((f) => f.state === "incoming").length ?? 0)}
+              </span>
+            )}
           </button>
           <button
             aria-pressed={firstPerson}
@@ -1574,10 +1688,32 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
             setPassport(false);
             flyTo(id);
           }}
+          social={social}
+          others={others}
+          onSocial={loadSocial}
+          onFollowing={(ids) => setSocial((s) => (s ? { ...s, following: ids } : s))}
         />
       )}
 
-      {tribeOf && <VisitorTribe who={tribeOf} rooms={rooms} myName={name} onClose={() => setTribeOf(null)} />}
+      {tribeOf && (
+        <VisitorTribe
+          who={tribeOf}
+          rooms={rooms}
+          myName={name}
+          onClose={() => setTribeOf(null)}
+          friend={social?.friends?.find((f) => f.id === tribeOf)}
+          onFriends={loadSocial}
+        />
+      )}
+      {chatRoom && !profile && !cinema && !photo && !passport && (
+        <IslandChat
+          key={`chat-${chatRoom.id}`}
+          room={chatRoom}
+          live={Boolean(social?.meetups.some((m) => m.roomId === chatRoom.id && meetupLive(m)))}
+          others={others.filter((o) => Math.abs(o.x - chatRoom.gx * CELL) < HALF + 0.3 && Math.abs(o.z - chatRoom.gy * CELL) < HALF + 0.3).length}
+          onSaid={(text) => fx.emit({ type: "say", actor: "me", text })}
+        />
+      )}
       {offer && !tribeOf && (
         <TradeOffer
           offer={offer}
@@ -1605,6 +1741,8 @@ export default function WorldMap({ rooms: initialRooms, trails, viewer, myVotes:
           postcard={postcard}
           weather={weatherMap[profileRoom.id] ?? null}
           ownerOnline={owners.includes(profileRoom.id) && viewer?.roomId !== profileRoom.id}
+          social={social}
+          onFollowing={(ids) => setSocial((s) => (s ? { ...s, following: ids } : s))}
           myVote={votes[profileRoom.id] ?? 0}
           onVote={(v) => vote(profileRoom.id, v)}
           onClose={closeProfile}

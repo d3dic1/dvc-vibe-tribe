@@ -203,6 +203,145 @@ const SCHEMA = [
     confirmed_at TEXT,
     PRIMARY KEY (a, b)
   )`,
+  // following an island: its launches and changes reach you on the map
+  `CREATE TABLE IF NOT EXISTS follows (
+    visitor TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (visitor, room_id)
+  )`,
+  // boosting a launch makes its beam taller
+  `CREATE TABLE IF NOT EXISTS boosts (
+    update_id TEXT NOT NULL,
+    visitor TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (update_id, visitor)
+  )`,
+  // meetups an owner hosts on their island, and who is coming
+  `CREATE TABLE IF NOT EXISTS meetups (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    at TEXT NOT NULL,
+    minutes INTEGER NOT NULL DEFAULT 45,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS rsvps (
+    meetup_id TEXT NOT NULL,
+    visitor TEXT NOT NULL,
+    name TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (meetup_id, visitor)
+  )`,
+  // a visitor poll on an island
+  `CREATE TABLE IF NOT EXISTS polls (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    options TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS poll_votes (
+    poll_id TEXT NOT NULL,
+    visitor TEXT NOT NULL,
+    choice INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (poll_id, visitor)
+  )`,
+  // public collections of islands, each with its own link
+  `CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    visitor TEXT NOT NULL,
+    title TEXT NOT NULL,
+    note TEXT,
+    curator TEXT,
+    room_ids TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  // friends and private messages between visitors (by their short ids)
+  `CREATE TABLE IF NOT EXISTS friends (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    a_name TEXT,
+    b_name TEXT,
+    asked_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    accepted_at TEXT,
+    PRIMARY KEY (a, b)
+  )`,
+  `CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    from_v TEXT NOT NULL,
+    to_v TEXT NOT NULL,
+    from_name TEXT,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(to_v, created_at)`,
+  // a second owner on an island, invited by link
+  `CREATE TABLE IF NOT EXISTS collaborators (
+    room_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (room_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS invites (
+    token TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    used_by TEXT,
+    used_at TEXT
+  )`,
+  // crews: a private group of islands joined by their own coloured bridge, with a notice board
+  `CREATE TABLE IF NOT EXISTS crews (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    code TEXT UNIQUE NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS crew_members (
+    crew_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (crew_id, room_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS crew_notes (
+    id TEXT PRIMARY KEY,
+    crew_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  // who visited which island on which day, for island of the week
+  `CREATE TABLE IF NOT EXISTS room_visits (
+    room_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    visitor TEXT NOT NULL,
+    PRIMARY KEY (room_id, day, visitor)
+  )`,
+  // where visitors walked today, drawn as ghost footprints
+  `CREATE TABLE IF NOT EXISTS ghost_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visitor TEXT NOT NULL,
+    x REAL NOT NULL,
+    z REAL NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ghost_time ON ghost_steps(created_at)`,
+  // the first full visitor id to use a short id owns it, so nobody can read another visitor's mail
+  `CREATE TABLE IF NOT EXISTS visitor_keys (
+    short TEXT PRIMARY KEY,
+    full TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_trades_to ON trades(to_visitor, status)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_from ON trades(from_visitor, status)`,
   `CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at)`,
@@ -211,7 +350,7 @@ const SCHEMA = [
 ];
 
 /** bump when SCHEMA gains a table, so a long-running dev server re-applies it */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 /** columns added to tables that already exist; each one is skipped when it's there */
 const COLUMNS = [
   // walkable world: where each visitor stands and which character they picked
@@ -226,6 +365,11 @@ const COLUMNS = [
   "ALTER TABLE updates ADD COLUMN at TEXT",
   // owners online light a lantern on their island
   "ALTER TABLE users ADD COLUMN last_seen TEXT",
+  // the owner's order for their featured work, a night-market stall and their mood
+  "ALTER TABLE rooms ADD COLUMN featured_order TEXT",
+  "ALTER TABLE rooms ADD COLUMN stall TEXT",
+  "ALTER TABLE rooms ADD COLUMN mood TEXT",
+  "ALTER TABLE rooms ADD COLUMN mood_at TEXT",
 ];
 type G = typeof globalThis & { __vtDb?: { client: Client; ready: Promise<void>; v?: number } };
 const g = globalThis as G;
@@ -292,7 +436,7 @@ export const uid = (p = "") => p + crypto.randomUUID().replace(/-/g, "").slice(0
  * Shared moments in the world (a vote, a paper-plane note, a launch, an emote). The presence heartbeat
  * hands each visitor the ones they have not seen, so everyone on the map sees petals, planes and fireworks.
  */
-export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed" | "trade" | "bell" | "wave" | "coins" | "thanks" | "jar" | "bridge";
+export type WorldEventKind = "vote" | "note" | "launch" | "emote" | "raise" | "rebuild" | "delivery" | "agent" | "answer" | "signed" | "trade" | "bell" | "wave" | "coins" | "thanks" | "jar" | "bridge" | "follow" | "boost" | "meetup" | "chat" | "poll" | "friend" | "dm" | "crew" | "mood" | "stall";
 export async function logEvent(kind: WorldEventKind, roomId: string | null, actor: string | null, data: Record<string, unknown> = {}) {
   await run("INSERT INTO events (kind, room_id, actor, data, created_at) VALUES (?, ?, ?, ?, ?)", [kind, roomId, actor, JSON.stringify(data), now()]).catch(() => {});
   // keep a day of history at most
